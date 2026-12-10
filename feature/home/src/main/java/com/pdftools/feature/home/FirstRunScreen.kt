@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -40,12 +40,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import com.pdftools.core.data.model.ThemeMode
 import com.pdftools.core.data.model.ToolCategory
+import com.pdftools.core.ui.R
 import com.pdftools.core.ui.components.GlassCard
 import com.pdftools.core.ui.components.PrimaryButton
 import com.pdftools.core.ui.components.RollingNumber
+import com.pdftools.core.ui.components.SegmentedControl
 import com.pdftools.core.ui.components.SquircleToolGlyph
 import com.pdftools.core.ui.components.SwitchRow
 import com.pdftools.core.ui.motion.LocalReduceMotion
@@ -59,46 +64,51 @@ import com.pdftools.core.ui.theme.categoryAccentFor
 import kotlinx.coroutines.launch
 
 private data class OnboardingPageSpec(
-  val title: String,
-  val subtitle: String,
+  val titleRes: Int,
+  val subtitleRes: Int,
   val category: ToolCategory,
   val icon: ImageVector,
 )
 
 /**
- * First-run welcome screen with snap-fling HorizontalPager, macOS squircle showcase,
- * quick accessibility/motion setup, and a single primary CTA in the thumb zone.
+ * 3-screen first-run onboarding:
+ * 1) What PDF Tools does
+ * 2) Privacy-first, offline, no account or sign-in required
+ * 3) Pick a theme & comfort preferences
  */
 @Composable
 fun FirstRunScreen(
   totalToolCount: Int,
+  themeMode: ThemeMode,
   reduceMotion: Boolean,
   useSystemFont: Boolean,
+  onSetThemeMode: (ThemeMode) -> Unit,
   onSetReduceMotion: (Boolean) -> Unit,
   onSetUseSystemFont: (Boolean) -> Unit,
   onFinish: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val isDark = LocalIsDarkTheme.current
   val effectiveReduceMotion = LocalReduceMotion.current
   val scope = rememberCoroutineScope()
 
   val pages = listOf(
     OnboardingPageSpec(
-      title = "Every PDF tool, crafted like a studio",
-      subtitle = "Merge, split, sign, redact, convert, and inspect documents from one cohesive workspace.",
+      titleRes = R.string.onboarding_page1_title,
+      subtitleRes = R.string.onboarding_page1_body,
       category = ToolCategory.ORGANIZE,
       icon = Icons.Rounded.PictureAsPdf,
     ),
     OnboardingPageSpec(
-      title = "Private & fast on your device",
-      subtitle = "Files are processed locally using Android Storage Access Framework with automatic temp cleanup.",
+      titleRes = R.string.onboarding_page2_title,
+      subtitleRes = R.string.onboarding_page2_body,
       category = ToolCategory.SECURITY_PRIVACY,
       icon = Icons.Rounded.Security,
     ),
     OnboardingPageSpec(
-      title = "Tailored to your comfort",
-      subtitle = "Follows your system font and text scale automatically, with full Reduce Motion support.",
+      titleRes = R.string.onboarding_page3_title,
+      subtitleRes = R.string.onboarding_page3_body,
       category = ToolCategory.VIEW_CHECK,
       icon = Icons.Rounded.Tune,
     ),
@@ -123,7 +133,7 @@ fun FirstRunScreen(
           onClick = onFinish,
           modifier = Modifier.testTag("first_run_skip"),
         ) {
-          Text("Skip", style = MaterialTheme.typography.labelLarge)
+          Text(stringResource(R.string.onboarding_skip), style = MaterialTheme.typography.labelLarge)
         }
       }
     },
@@ -137,7 +147,6 @@ fun FirstRunScreen(
         verticalArrangement = Arrangement.spacedBy(AppSpacing.lg),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        // Animated pill page indicator
         Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
           repeat(pages.size) { idx ->
             val selected = pagerState.currentPage == idx
@@ -167,7 +176,7 @@ fun FirstRunScreen(
         val isLast = pagerState.currentPage == pages.lastIndex
         val activeAccent = categoryAccentFor(pages[pagerState.currentPage].category, isDark)
         PrimaryButton(
-          text = if (isLast) "Start using PDF Tools" else "Continue",
+          text = stringResource(if (isLast) R.string.onboarding_get_started else R.string.onboarding_next),
           icon = if (isLast) Icons.Rounded.AutoAwesome else Icons.AutoMirrored.Rounded.ArrowForward,
           categoryAccent = activeAccent,
           onClick = {
@@ -177,7 +186,10 @@ fun FirstRunScreen(
               scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
             }
           },
-          modifier = Modifier.fillMaxWidth().testTag("first_run_primary_button"),
+          modifier = Modifier
+            .widthIn(max = AppSpacing.maxContentWidthCompact)
+            .fillMaxWidth()
+            .testTag("first_run_primary_button"),
         )
       }
     },
@@ -192,7 +204,9 @@ fun FirstRunScreen(
       val accent = categoryAccentFor(page.category, isDark)
 
       Column(
-        modifier = Modifier.fillMaxSize().padding(vertical = AppSpacing.xl),
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(vertical = AppSpacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
       ) {
@@ -205,19 +219,23 @@ fun FirstRunScreen(
         )
         Spacer(modifier = Modifier.height(AppSpacing.xl))
         Text(
-          text = page.title,
-          style = MaterialTheme.typography.displaySmall,
+          text = stringResource(page.titleRes),
+          style = MaterialTheme.typography.headlineMedium,
           color = MaterialTheme.colorScheme.onBackground,
           textAlign = TextAlign.Center,
-          modifier = Modifier.staggeredEntrance(1),
+          modifier = Modifier
+            .widthIn(max = AppSpacing.maxContentWidthCompact)
+            .staggeredEntrance(1),
         )
         Spacer(modifier = Modifier.height(AppSpacing.md))
         Text(
-          text = page.subtitle,
+          text = stringResource(page.subtitleRes),
           style = MaterialTheme.typography.bodyLarge,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           textAlign = TextAlign.Center,
-          modifier = Modifier.staggeredEntrance(2),
+          modifier = Modifier
+            .widthIn(max = AppSpacing.maxContentWidthCompact)
+            .staggeredEntrance(2),
         )
         Spacer(modifier = Modifier.height(AppSpacing.xl))
 
@@ -225,14 +243,17 @@ fun FirstRunScreen(
           0 -> {
             GlassCard(
               elevation = GlassElevation.RAISED,
-              modifier = Modifier.fillMaxWidth().staggeredEntrance(3),
+              modifier = Modifier
+                .widthIn(max = AppSpacing.maxContentWidthCompact)
+                .fillMaxWidth()
+                .staggeredEntrance(3),
             ) {
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
               ) {
-                Text("Available tools", style = MaterialTheme.typography.titleMedium)
+                Text("Ready on-device", style = MaterialTheme.typography.titleMedium)
                 RollingNumber(
                   value = totalToolCount,
                   suffix = " tools",
@@ -245,7 +266,10 @@ fun FirstRunScreen(
           1 -> {
             GlassCard(
               elevation = GlassElevation.RAISED,
-              modifier = Modifier.fillMaxWidth().staggeredEntrance(3),
+              modifier = Modifier
+                .widthIn(max = AppSpacing.maxContentWidthCompact)
+                .fillMaxWidth()
+                .staggeredEntrance(3),
             ) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -260,7 +284,7 @@ fun FirstRunScreen(
                 Column(modifier = Modifier.weight(1f)) {
                   Text("Zero broad storage permissions", style = MaterialTheme.typography.titleSmall)
                   Text(
-                    "Only files you explicitly pick are ever opened.",
+                    "Only files you explicitly pick or share are ever opened.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -277,9 +301,9 @@ fun FirstRunScreen(
                   iconSize = AppSpacing.iconMd,
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                  Text("Background WorkManager jobs", style = MaterialTheme.typography.titleSmall)
+                  Text("No account, ads, or analytics", style = MaterialTheme.typography.titleSmall)
                   Text(
-                    "Large PDFs stream safely off the main thread with instant cancel.",
+                    "Private temp workspace auto-cleans after every job.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -290,8 +314,29 @@ fun FirstRunScreen(
           else -> {
             GlassCard(
               elevation = GlassElevation.RAISED,
-              modifier = Modifier.fillMaxWidth().staggeredEntrance(3),
+              modifier = Modifier
+                .widthIn(max = AppSpacing.maxContentWidthCompact)
+                .fillMaxWidth()
+                .staggeredEntrance(3),
             ) {
+              Text(
+                text = "Theme",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              SegmentedControl(
+                options = ThemeMode.entries,
+                selected = themeMode,
+                onSelect = onSetThemeMode,
+                labelFor = { mode ->
+                  when (mode) {
+                    ThemeMode.DARK -> context.getString(R.string.theme_dark)
+                    ThemeMode.LIGHT -> context.getString(R.string.theme_light)
+                    ThemeMode.SYSTEM -> context.getString(R.string.theme_system)
+                  }
+                },
+                testTagPrefix = "onboarding_theme",
+              )
               SwitchRow(
                 title = "Follow system font & size",
                 subtitle = "Uses your device typeface and scales cleanly up to 200%",

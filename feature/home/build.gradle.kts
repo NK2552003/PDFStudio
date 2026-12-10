@@ -28,6 +28,7 @@ dependencies {
   implementation(project(":core:data"))
   implementation(project(":core:ui"))
   implementation(project(":core:pdf"))
+  implementation(project(":core:invoice"))
 
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.compose.ui)

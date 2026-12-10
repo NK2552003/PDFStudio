@@ -53,6 +53,8 @@ object AppSpacing {
   val glyphHero: Dp = 64.dp
   val sheetHandleWidth: Dp = 40.dp
   val sheetHandleHeight: Dp = 4.dp
+  val maxContentWidthCompact: Dp = 440.dp
+  val continueCardWidth: Dp = 220.dp
 
   fun screenHorizontal(maxWidth: Dp): Dp =
     if (maxWidth >= tabletBreakpoint) screenHorizontalTablet else screenHorizontalPhone

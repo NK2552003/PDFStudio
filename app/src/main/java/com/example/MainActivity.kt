@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -30,12 +31,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.core.os.LocaleListCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.navigation.PdfToolsNavGraph
+import com.example.security.AppBiometricAuthenticator
+import com.example.security.AppLockGateOverlay
+import com.example.shortcuts.DynamicShortcutManager
 import com.pdftools.core.data.model.AppLanguage
 import com.pdftools.core.data.model.ThemeMode
+import com.pdftools.core.ui.R
 import com.pdftools.core.ui.components.DohertyDebugOverlay
 import com.pdftools.core.ui.motion.LocalReduceMotion
 import com.pdftools.core.ui.motion.MotionSpec
@@ -43,21 +49,36 @@ import com.pdftools.core.ui.theme.AppSpacing
 import com.pdftools.core.ui.theme.DarkCanvas
 import com.pdftools.core.ui.theme.LightCanvas
 import com.pdftools.core.ui.theme.PdfToolsTheme
+import com.pdftools.feature.extras.PrinterJobResultPayload
 import com.pdftools.feature.home.FirstRunScreen
 import com.pdftools.feature.home.HomeViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 
+data class IncomingShareIntentPayload(
+  val uris: List<Uri>,
+  val mimeType: String?,
+  val isDirectView: Boolean,
+)
+
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
 
-  private val pendingIntentPdfUri = mutableStateOf<Uri?>(null)
+  private val pendingSharePayload = mutableStateOf<IncomingShareIntentPayload?>(null)
+  private val pendingLaunchToolId = mutableStateOf<String?>(null)
+  private val pendingPrinterResult = mutableStateOf<PrinterJobResultPayload?>(null)
+
+  private val appLockRequired = mutableStateOf(false)
+  private val appLockError = mutableStateOf<String?>(null)
+  private val lastBackgroundTimestamp = mutableLongStateOf(0L)
+  private var appLockEnabledSnapshot: Boolean = false
+  private var appLockTimeoutSecondsSnapshot: Int = 60
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
-    extractPdfUriFromIntent(intent)?.let { pendingIntentPdfUri.value = it }
+    handleIncomingIntent(intent)
 
     setContent {
       val homeViewModel: HomeViewModel = hiltViewModel()
@@ -69,6 +90,35 @@ class MainActivity : AppCompatActivity() {
           ThemeMode.LIGHT -> false
           ThemeMode.SYSTEM -> isSystemInDarkTheme()
         }
+
+      // Sync app lock settings & trigger initial lock on cold start if enabled
+      var didInitLock by remember { mutableStateOf(false) }
+      LaunchedEffect(prefs.appLockEnabled, prefs.appLockTimeoutSeconds) {
+        appLockEnabledSnapshot = prefs.appLockEnabled
+        appLockTimeoutSecondsSnapshot = prefs.appLockTimeoutSeconds
+        if (!didInitLock) {
+          didInitLock = true
+          if (prefs.appLockEnabled) {
+            appLockRequired.value = true
+          }
+        } else if (!prefs.appLockEnabled) {
+          appLockRequired.value = false
+        }
+      }
+
+      // Keep top-2 dynamic launcher shortcuts synced with user usage & favorites
+      LaunchedEffect(prefs.usageCounts, prefs.favorites) {
+        DynamicShortcutManager.refreshDynamicShortcuts(
+          context = applicationContext,
+          usageCounts = prefs.usageCounts,
+          favorites = prefs.favorites,
+        )
+      }
+
+      // Keep privacy-preserving local crash reporter opt-in synced
+      LaunchedEffect(prefs.crashReportsOptIn) {
+        PdfToolsApplication.crashReportsOptIn = prefs.crashReportsOptIn
+      }
 
       LaunchedEffect(isDark) {
         enableEdgeToEdge(
@@ -95,8 +145,21 @@ class MainActivity : AppCompatActivity() {
         Box(modifier = Modifier.fillMaxSize()) {
           PdfToolsNavGraph(
             homeViewModel = homeViewModel,
-            incomingPdfUri = pendingIntentPdfUri.value,
-            onConsumeIncomingPdfUri = { pendingIntentPdfUri.value = null },
+            incomingSharePayload = pendingSharePayload.value,
+            onConsumeIncomingSharePayload = { pendingSharePayload.value = null },
+            pendingLaunchToolId = pendingLaunchToolId.value,
+            onConsumeLaunchToolId = { pendingLaunchToolId.value = null },
+            pendingPrinterResult = pendingPrinterResult.value,
+            onConsumePrinterResult = { pendingPrinterResult.value = null },
+            onRequestBiometricUnlock = { title, subtitle, onSuccess, onError ->
+              AppBiometricAuthenticator.authenticate(
+                activity = this@MainActivity,
+                title = title,
+                subtitle = subtitle,
+                onAuthenticated = onSuccess,
+                onError = onError,
+              )
+            },
             onApplyLanguage = { language -> applyAppLocale(language) },
             onTriggerThemeReveal = { origin, applyChange ->
               if (reduceMotion || origin == null) {
@@ -116,7 +179,7 @@ class MainActivity : AppCompatActivity() {
             },
           )
 
-          // First-run welcome screen shown once until completed or skipped
+          // First-run 3-screen welcome onboarding shown once until completed or skipped
           AnimatedVisibility(
             visible = !prefs.hasCompletedOnboarding,
             enter = fadeIn(MotionSpec.enterSpec(reduceMotion)),
@@ -124,11 +187,37 @@ class MainActivity : AppCompatActivity() {
           ) {
             FirstRunScreen(
               totalToolCount = uiState.totalToolCount,
+              themeMode = prefs.themeMode,
               reduceMotion = prefs.reduceMotion,
               useSystemFont = prefs.useSystemFont,
+              onSetThemeMode = homeViewModel::onSetThemeMode,
               onSetReduceMotion = homeViewModel::onSetReduceMotion,
               onSetUseSystemFont = homeViewModel::onSetUseSystemFont,
               onFinish = homeViewModel::onCompleteOnboarding,
+            )
+          }
+
+          // App-wide Biometric / PIN Lock Overlay
+          if (appLockRequired.value && prefs.appLockEnabled) {
+            val lockTitle = stringResource(R.string.lock_title)
+            val lockSubtitle = stringResource(R.string.lock_subtitle)
+            AppLockGateOverlay(
+              title = lockTitle,
+              subtitle = lockSubtitle,
+              errorMessage = appLockError.value,
+              onRequestUnlock = {
+                appLockError.value = null
+                AppBiometricAuthenticator.authenticate(
+                  activity = this@MainActivity,
+                  title = lockTitle,
+                  subtitle = lockSubtitle,
+                  onAuthenticated = {
+                    appLockRequired.value = false
+                    appLockError.value = null
+                  },
+                  onError = { msg -> appLockError.value = msg },
+                )
+              },
             )
           }
 
@@ -155,29 +244,99 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
+  override fun onStop() {
+    super.onStop()
+    lastBackgroundTimestamp.longValue = System.currentTimeMillis()
+  }
+
+  override fun onStart() {
+    super.onStart()
+    if (appLockEnabledSnapshot && lastBackgroundTimestamp.longValue > 0L) {
+      val elapsedSec = (System.currentTimeMillis() - lastBackgroundTimestamp.longValue) / 1000L
+      if (elapsedSec >= appLockTimeoutSecondsSnapshot) {
+        appLockRequired.value = true
+      }
+    }
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    extractPdfUriFromIntent(intent)?.let { pendingIntentPdfUri.value = it }
+    handleIncomingIntent(intent)
   }
 
-  private fun extractPdfUriFromIntent(intent: Intent?): Uri? {
-    if (intent == null) return null
-    val candidate: Uri? =
-      when (intent.action) {
-        Intent.ACTION_VIEW -> intent.data
-        Intent.ACTION_SEND -> {
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-          } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(Intent.EXTRA_STREAM)
-          }
+  private fun handleIncomingIntent(intent: Intent?) {
+    if (intent == null) return
+    when (intent.action) {
+      ACTION_LAUNCH_TOOL -> {
+        val toolId = intent.getStringExtra(EXTRA_LAUNCH_TOOL_ID)
+        if (!toolId.isNullOrBlank()) {
+          pendingLaunchToolId.value = toolId
         }
-        else -> null
       }
-    val scheme = candidate?.scheme?.lowercase()
-    return if (scheme == "content" || scheme == "file") candidate else null
+
+      ACTION_OPEN_PRINTER_RESULT -> {
+        val path = intent.getStringExtra(EXTRA_PRINTER_FILE_PATH)
+        if (!path.isNullOrBlank()) {
+          pendingPrinterResult.value = PrinterJobResultPayload(
+            libraryId = intent.getLongExtra(EXTRA_PRINTER_LIBRARY_ID, 0L),
+            filePath = path,
+            displayName = intent.getStringExtra(EXTRA_PRINTER_DISPLAY_NAME) ?: "Printed.pdf",
+            sourceApp = intent.getStringExtra(EXTRA_PRINTER_SOURCE_APP) ?: "Android Print",
+            pageCount = intent.getIntExtra(EXTRA_PRINTER_PAGE_COUNT, 1),
+            fileSizeBytes = intent.getLongExtra(EXTRA_PRINTER_FILE_SIZE, 0L),
+          )
+        }
+      }
+
+      Intent.ACTION_VIEW -> {
+        val uri = intent.data
+        if (isSupportedUri(uri)) {
+          pendingSharePayload.value = IncomingShareIntentPayload(
+            uris = listOf(uri!!),
+            mimeType = intent.type,
+            isDirectView = true,
+          )
+        }
+      }
+
+      Intent.ACTION_SEND -> {
+        val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+          @Suppress("DEPRECATION")
+          intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        if (isSupportedUri(uri)) {
+          pendingSharePayload.value = IncomingShareIntentPayload(
+            uris = listOf(uri!!),
+            mimeType = intent.type,
+            isDirectView = false,
+          )
+        }
+      }
+
+      Intent.ACTION_SEND_MULTIPLE -> {
+        val uris: List<Uri> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        } else {
+          @Suppress("DEPRECATION")
+          intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+        }.filter { isSupportedUri(it) }
+        if (uris.isNotEmpty()) {
+          pendingSharePayload.value = IncomingShareIntentPayload(
+            uris = uris,
+            mimeType = intent.type,
+            isDirectView = false,
+          )
+        }
+      }
+    }
+  }
+
+  private fun isSupportedUri(uri: Uri?): Boolean {
+    val scheme = uri?.scheme?.lowercase()
+    return scheme == "content" || scheme == "file"
   }
 
   private fun applyAppLocale(language: AppLanguage) {
@@ -185,6 +344,19 @@ class MainActivity : AppCompatActivity() {
     if (AppCompatDelegate.getApplicationLocales() != locales) {
       AppCompatDelegate.setApplicationLocales(locales)
     }
+  }
+
+  companion object {
+    const val ACTION_LAUNCH_TOOL = "com.pdftools.ACTION_LAUNCH_TOOL"
+    const val EXTRA_LAUNCH_TOOL_ID = "extra_launch_tool_id"
+
+    const val ACTION_OPEN_PRINTER_RESULT = "com.pdftools.ACTION_OPEN_PRINTER_RESULT"
+    const val EXTRA_PRINTER_LIBRARY_ID = "extra_printer_library_id"
+    const val EXTRA_PRINTER_FILE_PATH = "extra_printer_file_path"
+    const val EXTRA_PRINTER_DISPLAY_NAME = "extra_printer_display_name"
+    const val EXTRA_PRINTER_SOURCE_APP = "extra_printer_source_app"
+    const val EXTRA_PRINTER_PAGE_COUNT = "extra_printer_page_count"
+    const val EXTRA_PRINTER_FILE_SIZE = "extra_printer_file_size"
   }
 }
 

@@ -1,3 +1,14 @@
 <resources>
     <string name="app_name">PDF Tools</string>
+    <string name="print_service_label">PDF Tools – Save as PDF</string>
+    <string name="widget_label">PDF Tools Quick Actions</string>
+    <string name="tile_scan_label">Scan to PDF</string>
+    <string name="shortcut_merge_short">Merge PDF</string>
+    <string name="shortcut_merge_long">Merge PDF files</string>
+    <string name="shortcut_scan_short">Scan to PDF</string>
+    <string name="shortcut_scan_long">Scan document to PDF</string>
+    <string name="shortcut_compress_short">Compress</string>
+    <string name="shortcut_compress_long">Compress PDF size</string>
+    <string name="shortcut_sign_short">Sign PDF</string>
+    <string name="shortcut_sign_long">Sign PDF document</string>
 </resources>

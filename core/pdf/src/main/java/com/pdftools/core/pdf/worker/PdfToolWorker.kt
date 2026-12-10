@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorker
+import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
@@ -16,8 +17,11 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.pdftools.core.data.local.HistoryEntity
+import com.pdftools.core.data.local.LibraryFileEntity
+import com.pdftools.core.data.registry.ToolIds
 import com.pdftools.core.data.preferences.UserPreferencesRepository
 import com.pdftools.core.data.repository.HistoryRepository
+import com.pdftools.core.data.repository.LibraryRepository
 import com.pdftools.core.pdf.PdfCorruptedException
 import com.pdftools.core.pdf.PdfPasswordRequiredException
 import com.pdftools.core.pdf.PdfWrongPasswordException
@@ -31,11 +35,14 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -59,7 +66,8 @@ sealed interface PdfWorkState {
 
 /**
  * Coordinates WorkManager execution for all long-running PDF operations with live progress,
- * notifications, cancellation, temp-file cleanup, and Room history / DataStore usage tracking.
+ * notifications, cancellation, temp-file cleanup, Room history / library tracking,
+ * and single/multi-file handoffs ("Use in another tool", Share target, File Manager).
  */
 @Singleton
 class PdfWorkCoordinator @Inject constructor(
@@ -68,8 +76,23 @@ class PdfWorkCoordinator @Inject constructor(
   internal val tasks = ConcurrentHashMap<String, PdfWorkTask>()
   internal val results = ConcurrentHashMap<String, ToolExecutionResult>()
 
-  /** Optional file handoff for "Use result in another tool". */
+  /** Optional single-file handoff for "Use result in another tool". */
   @Volatile var pendingHandoffFile: File? = null
+
+  /** Optional multi-file handoff (e.g., File Manager multi-select -> Merge/Compress or Share Target). */
+  @Volatile var pendingHandoffFiles: List<File> = emptyList()
+
+  fun stageHandoffFiles(files: List<File>) {
+    pendingHandoffFiles = files
+    pendingHandoffFile = files.firstOrNull()
+  }
+
+  fun consumeHandoffFiles(): List<File> {
+    val files = pendingHandoffFiles.ifEmpty { listOfNotNull(pendingHandoffFile) }
+    pendingHandoffFiles = emptyList()
+    pendingHandoffFile = null
+    return files
+  }
 
   fun enqueue(task: PdfWorkTask): Pair<UUID, String> {
     val jobId = UUID.randomUUID().toString()
@@ -83,6 +106,7 @@ class PdfWorkCoordinator @Inject constructor(
             PdfToolWorker.KEY_TOOL_TITLE to task.toolTitle,
           )
         )
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
         .addTag("pdf_tool_${task.toolId}")
         .build()
     WorkManager.getInstance(context).enqueue(request)
@@ -135,6 +159,7 @@ class PdfToolWorker @AssistedInject constructor(
   @Assisted workerParams: WorkerParameters,
   private val coordinator: PdfWorkCoordinator,
   private val historyRepository: HistoryRepository,
+  private val libraryRepository: LibraryRepository,
   private val preferencesRepository: UserPreferencesRepository,
 ) : CoroutineWorker(appContext, workerParams) {
 
@@ -156,9 +181,15 @@ class PdfToolWorker @AssistedInject constructor(
       val task = coordinator.tasks.remove(jobId)
         ?: return@withContext Result.failure(workDataOf(KEY_ERROR to "Task expired before starting."))
 
+      val prefs = runCatching { preferencesRepository.preferencesFlow.first() }.getOrNull()
+      val notificationsEnabled = prefs?.notificationsEnabled ?: true
+      val autoDeleteTemp = prefs?.autoDeleteTempFiles ?: true
+
       val notificationId = jobId.hashCode()
-      ensureNotificationChannel()
-      postProgressNotification(notificationId, toolTitle, "Starting...", 0)
+      if (notificationsEnabled) {
+        ensureNotificationChannel()
+        postProgressNotification(notificationId, toolTitle, "Starting...", 0)
+      }
 
       try {
         val executionResult =
@@ -171,12 +202,14 @@ class PdfToolWorker @AssistedInject constructor(
                   KEY_STATUS to progress.statusMessage,
                 )
               )
-              postProgressNotification(
-                notificationId,
-                toolTitle,
-                progress.statusMessage,
-                (clamped * 100).toInt(),
-              )
+              if (notificationsEnabled) {
+                postProgressNotification(
+                  notificationId,
+                  toolTitle,
+                  progress.statusMessage,
+                  (clamped * 100).toInt(),
+                )
+              }
             },
             { isStopped },
           )
@@ -186,7 +219,9 @@ class PdfToolWorker @AssistedInject constructor(
         when (executionResult) {
           is ToolExecutionResult.Success -> {
             recordHistoryAndUsage(toolId, executionResult)
-            postDoneNotification(notificationId, toolTitle, executionResult.summary.ifBlank { "Finished" })
+            if (notificationsEnabled) {
+              postDoneNotification(notificationId, toolTitle, executionResult.summary.ifBlank { "Finished" })
+            }
             Result.success()
           }
           is ToolExecutionResult.Error -> {
@@ -200,7 +235,7 @@ class PdfToolWorker @AssistedInject constructor(
       } catch (oom: OutOfMemoryError) {
         cancelNotification(notificationId)
         val err = ToolExecutionResult.Error(
-          message = "Not enough memory to process this file.",
+          message = "Not enough memory to process this file. Try closing other apps or reducing DPI/quality.",
           cause = oom,
           isOutOfMemory = true,
         )
@@ -233,6 +268,22 @@ class PdfToolWorker @AssistedInject constructor(
         )
         coordinator.results[jobId] = err
         Result.failure(workDataOf(KEY_ERROR to err.message))
+      } catch (io: IOException) {
+        cancelNotification(notificationId)
+        val isDiskFull = io.message?.contains("ENOSPC", ignoreCase = true) == true ||
+          io.message?.contains("No space left", ignoreCase = true) == true ||
+          io.message?.contains("storage space", ignoreCase = true) == true
+        val err = ToolExecutionResult.Error(
+          message = if (isDiskFull) {
+            "Not enough free storage space to save the output file. Free up space in File Manager."
+          } else {
+            io.message ?: "File I/O error."
+          },
+          cause = io,
+          isDiskFull = isDiskFull,
+        )
+        coordinator.results[jobId] = err
+        Result.failure(workDataOf(KEY_ERROR to err.message))
       } catch (e: Exception) {
         cancelNotification(notificationId)
         val err = ToolExecutionResult.Error(
@@ -242,9 +293,10 @@ class PdfToolWorker @AssistedInject constructor(
         coordinator.results[jobId] = err
         Result.failure(workDataOf(KEY_ERROR to err.message))
       } finally {
-        // Always delete temporary scratch files after processing
-        task.tempFilesToCleanup.forEach { file ->
-          runCatching { if (file.exists()) file.deleteRecursively() }
+        if (autoDeleteTemp) {
+          task.tempFilesToCleanup.forEach { file ->
+            runCatching { if (file.exists()) file.deleteRecursively() }
+          }
         }
       }
     }
@@ -271,6 +323,21 @@ class PdfToolWorker @AssistedInject constructor(
           pageCount = pages,
         )
       )
+    }
+    if (toolId == ToolIds.CAMERA_TO_PDF || toolId == ToolIds.STRAIGHTEN_SCANS) {
+      runCatching {
+        libraryRepository.addLibraryFile(
+          LibraryFileEntity(
+            displayName = primary.name,
+            filePath = primary.absolutePath,
+            mimeType = success.primaryMimeType,
+            fileSizeBytes = primary.length(),
+            pageCount = pages,
+            source = "SCANNER",
+            sourceApp = "PDF Tools Scanner",
+          )
+        )
+      }
     }
   }
 

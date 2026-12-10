@@ -1,3 +1,14 @@
 <resources>
     <string name="app_name">PDF टूल्स</string>
+    <string name="print_service_label">PDF टूल्स – PDF के रूप में सहेजें</string>
+    <string name="widget_label">PDF टूल्स त्वरित टूल</string>
+    <string name="tile_scan_label">PDF स्कैन करें</string>
+    <string name="shortcut_merge_short">PDF मर्ज करें</string>
+    <string name="shortcut_merge_long">PDF फ़ाइलें मर्ज करें</string>
+    <string name="shortcut_scan_short">PDF स्कैन</string>
+    <string name="shortcut_scan_long">दस्तावेज़ को PDF में स्कैन करें</string>
+    <string name="shortcut_compress_short">कंप्रेस करें</string>
+    <string name="shortcut_compress_long">PDF का आकार घटाएं</string>
+    <string name="shortcut_sign_short">हस्ताक्षर करें</string>
+    <string name="shortcut_sign_long">PDF पर हस्ताक्षर करें</string>
 </resources>

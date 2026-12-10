@@ -1,0 +1,10 @@
+# Startup Profile for PDF Tools — Cold start DEX layout optimization
+Lcom/example/PdfToolsApplication;
+Lcom/example/MainActivity;
+Lcom/example/navigation/PdfToolsNavGraphKt;
+Lcom/pdftools/core/ui/theme/ThemeKt;
+Lcom/pdftools/core/ui/theme/DesignTokensKt;
+Lcom/pdftools/core/data/registry/ToolRegistry;
+Lcom/pdftools/core/data/preferences/UserPreferencesRepository;
+Lcom/pdftools/feature/home/HomeViewModel;
+Lcom/pdftools/feature/home/HomeScreenKt;

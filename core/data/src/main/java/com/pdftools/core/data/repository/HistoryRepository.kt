@@ -23,6 +23,12 @@ class HistoryRepository @Inject constructor(
 
   suspend fun deleteHistoryItem(id: Long) = historyDao.deleteById(id)
 
+  suspend fun getHistoryOlderThan(cutoffMillis: Long): List<HistoryEntity> =
+    historyDao.getOlderThan(cutoffMillis)
+
+  suspend fun deleteHistoryOlderThan(cutoffMillis: Long) =
+    historyDao.deleteOlderThan(cutoffMillis)
+
   suspend fun clearHistory() = historyDao.clearAll()
 
   suspend fun recordRecentFile(file: RecentFileEntity) = recentFileDao.upsert(file)

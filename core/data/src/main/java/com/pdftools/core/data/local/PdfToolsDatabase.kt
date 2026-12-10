@@ -11,6 +11,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "processing_history")
@@ -143,12 +145,40 @@ data class TrustedCertEntity(
   val addedAtMillis: Long = System.currentTimeMillis(),
 )
 
+@Entity(tableName = "library_files")
+data class LibraryFileEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val displayName: String,
+  val filePath: String,
+  val mimeType: String = "application/pdf",
+  val fileSizeBytes: Long = 0L,
+  val pageCount: Int = 0,
+  val source: String = "PRINTER",
+  val sourceApp: String = "",
+  val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "pinned_files")
+data class PinnedFileEntity(
+  @PrimaryKey val fileKey: String,
+  val displayName: String,
+  val filePath: String,
+  val uriString: String,
+  val mimeType: String = "application/pdf",
+  val fileSizeBytes: Long = 0L,
+  val pageCount: Int = 0,
+  val pinnedAtMillis: Long = System.currentTimeMillis(),
+)
+
 // ── DAOs ────────────────────────────────────────────────────────────────────────────────
 
 @Dao
 interface HistoryDao {
   @Query("SELECT * FROM processing_history ORDER BY createdAtMillis DESC")
   fun observeAllHistory(): Flow<List<HistoryEntity>>
+
+  @Query("SELECT * FROM processing_history WHERE createdAtMillis < :cutoffMillis")
+  suspend fun getOlderThan(cutoffMillis: Long): List<HistoryEntity>
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insert(entry: HistoryEntity): Long
@@ -159,7 +189,58 @@ interface HistoryDao {
   @Query("DELETE FROM processing_history WHERE id = :id")
   suspend fun deleteById(id: Long)
 
+  @Query("DELETE FROM processing_history WHERE createdAtMillis < :cutoffMillis")
+  suspend fun deleteOlderThan(cutoffMillis: Long)
+
   @Query("DELETE FROM processing_history")
+  suspend fun clearAll()
+}
+
+@Dao
+interface LibraryFileDao {
+  @Query("SELECT * FROM library_files ORDER BY createdAtMillis DESC")
+  fun observeAll(): Flow<List<LibraryFileEntity>>
+
+  @Query("SELECT * FROM library_files WHERE id = :id LIMIT 1")
+  suspend fun getById(id: Long): LibraryFileEntity?
+
+  @Query("SELECT * FROM library_files WHERE createdAtMillis < :cutoffMillis")
+  suspend fun getOlderThan(cutoffMillis: Long): List<LibraryFileEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insert(entry: LibraryFileEntity): Long
+
+  @Query("UPDATE library_files SET displayName = :newName, filePath = :newPath WHERE id = :id")
+  suspend fun updateNameAndPath(id: Long, newName: String, newPath: String)
+
+  @Query("DELETE FROM library_files WHERE id = :id")
+  suspend fun deleteById(id: Long)
+
+  @Query("DELETE FROM library_files WHERE createdAtMillis < :cutoffMillis")
+  suspend fun deleteOlderThan(cutoffMillis: Long)
+
+  @Query("DELETE FROM library_files")
+  suspend fun clearAll()
+}
+
+@Dao
+interface PinnedFileDao {
+  @Query("SELECT * FROM pinned_files ORDER BY pinnedAtMillis DESC")
+  fun observeAll(): Flow<List<PinnedFileEntity>>
+
+  @Query("SELECT * FROM pinned_files")
+  suspend fun getAll(): List<PinnedFileEntity>
+
+  @Query("SELECT EXISTS(SELECT 1 FROM pinned_files WHERE fileKey = :fileKey)")
+  suspend fun isPinned(fileKey: String): Boolean
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsert(entry: PinnedFileEntity)
+
+  @Query("DELETE FROM pinned_files WHERE fileKey = :fileKey")
+  suspend fun deleteByKey(fileKey: String)
+
+  @Query("DELETE FROM pinned_files")
   suspend fun clearAll()
 }
 
@@ -330,8 +411,10 @@ interface TrustedCertDao {
     IndexedPdfPageEntity::class,
     IndexedPdfPageFtsEntity::class,
     TrustedCertEntity::class,
+    LibraryFileEntity::class,
+    PinnedFileEntity::class,
   ],
-  version = 3,
+  version = 4,
   exportSchema = false,
 )
 abstract class PdfToolsDatabase : RoomDatabase() {
@@ -344,4 +427,43 @@ abstract class PdfToolsDatabase : RoomDatabase() {
   abstract fun viewerSearchHistoryDao(): ViewerSearchHistoryDao
   abstract fun pdfSearchIndexDao(): PdfSearchIndexDao
   abstract fun trustedCertDao(): TrustedCertDao
+  abstract fun libraryFileDao(): LibraryFileDao
+  abstract fun pinnedFileDao(): PinnedFileDao
+
+  companion object {
+    val MIGRATION_3_4 = object : Migration(3, 4) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `library_files` (
+            `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            `displayName` TEXT NOT NULL,
+            `filePath` TEXT NOT NULL,
+            `mimeType` TEXT NOT NULL,
+            `fileSizeBytes` INTEGER NOT NULL,
+            `pageCount` INTEGER NOT NULL,
+            `source` TEXT NOT NULL,
+            `sourceApp` TEXT NOT NULL,
+            `createdAtMillis` INTEGER NOT NULL
+          )
+          """.trimIndent()
+        )
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `pinned_files` (
+            `fileKey` TEXT NOT NULL,
+            `displayName` TEXT NOT NULL,
+            `filePath` TEXT NOT NULL,
+            `uriString` TEXT NOT NULL,
+            `mimeType` TEXT NOT NULL,
+            `fileSizeBytes` INTEGER NOT NULL,
+            `pageCount` INTEGER NOT NULL,
+            `pinnedAtMillis` INTEGER NOT NULL,
+            PRIMARY KEY(`fileKey`)
+          )
+          """.trimIndent()
+        )
+      }
+    }
+  }
 }

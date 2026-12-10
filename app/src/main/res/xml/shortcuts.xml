@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="static_merge_pdf"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_add"
+        android:shortcutShortLabel="@string/shortcut_merge_short"
+        android:shortcutLongLabel="@string/shortcut_merge_long">
+        <intent
+            android:action="com.pdftools.ACTION_LAUNCH_TOOL"
+            android:targetPackage="com.aistudio.pdftools.vqrmzk"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="extra_launch_tool_id" android:value="merge_pdf" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="static_scan_pdf"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_camera"
+        android:shortcutShortLabel="@string/shortcut_scan_short"
+        android:shortcutLongLabel="@string/shortcut_scan_long">
+        <intent
+            android:action="com.pdftools.ACTION_LAUNCH_TOOL"
+            android:targetPackage="com.aistudio.pdftools.vqrmzk"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="extra_launch_tool_id" android:value="camera_to_pdf" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="static_compress_pdf"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_save"
+        android:shortcutShortLabel="@string/shortcut_compress_short"
+        android:shortcutLongLabel="@string/shortcut_compress_long">
+        <intent
+            android:action="com.pdftools.ACTION_LAUNCH_TOOL"
+            android:targetPackage="com.aistudio.pdftools.vqrmzk"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="extra_launch_tool_id" android:value="compress_pdf" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="static_sign_pdf"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_edit"
+        android:shortcutShortLabel="@string/shortcut_sign_short"
+        android:shortcutLongLabel="@string/shortcut_sign_long">
+        <intent
+            android:action="com.pdftools.ACTION_LAUNCH_TOOL"
+            android:targetPackage="com.aistudio.pdftools.vqrmzk"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="extra_launch_tool_id" android:value="sign_pdf" />
+        </intent>
+    </shortcut>
+</shortcuts>

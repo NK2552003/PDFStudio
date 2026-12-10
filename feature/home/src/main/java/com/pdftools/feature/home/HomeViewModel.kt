@@ -1,11 +1,17 @@
 package com.pdftools.feature.home
 
 import android.content.Context
+import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pdftools.core.data.local.HistoryEntity
+import com.pdftools.core.data.local.LibraryFileEntity
+import com.pdftools.core.data.local.PdfSearchIndexDao
+import com.pdftools.core.data.local.PinnedFileEntity
 import com.pdftools.core.data.local.RecentFileEntity
+import com.pdftools.core.data.local.ViewerReadingStateDao
+import com.pdftools.core.data.local.ViewerReadingStateEntity
 import com.pdftools.core.data.model.AppLanguage
 import com.pdftools.core.data.model.ThemeMode
 import com.pdftools.core.data.model.ToolCategory
@@ -15,18 +21,26 @@ import com.pdftools.core.data.preferences.UserPreferences
 import com.pdftools.core.data.preferences.UserPreferencesRepository
 import com.pdftools.core.data.registry.ToolRegistry
 import com.pdftools.core.data.repository.HistoryRepository
+import com.pdftools.core.data.repository.LibraryRepository
+import com.pdftools.core.invoice.data.InvoiceRepository
+import com.pdftools.core.pdf.GlobalCrashHandler
 import com.pdftools.core.pdf.PdfRepository
 import com.pdftools.core.pdf.PdfWorkspaceManager
 import com.pdftools.core.pdf.worker.PdfWorkCoordinator
 import com.pdftools.core.ui.strings.ToolStrings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import javax.inject.Inject
 
 @Immutable
@@ -34,6 +48,16 @@ data class ToolSection(
   val category: ToolCategory,
   val tools: List<ToolDefinition>,
 )
+
+@Immutable
+data class CleanupPreview(
+  val tempCacheBytes: Long,
+  val oldResultCount: Int,
+  val oldResultBytes: Long,
+  val indexedFileCount: Int,
+) {
+  val totalBytes: Long get() = tempCacheBytes + oldResultBytes
+}
 
 @Immutable
 data class HomeUiState(
@@ -45,6 +69,10 @@ data class HomeUiState(
   val totalToolCount: Int = 0,
   val historyItems: List<HistoryEntity> = emptyList(),
   val recentFiles: List<RecentFileEntity> = emptyList(),
+  val libraryFiles: List<LibraryFileEntity> = emptyList(),
+  val pinnedFiles: List<PinnedFileEntity> = emptyList(),
+  val readingStates: List<ViewerReadingStateEntity> = emptyList(),
+  val indexedFileCount: Int = 0,
   val tempCacheBytes: Long = 0L,
   val outputsBytes: Long = 0L,
 ) {
@@ -58,6 +86,10 @@ class HomeViewModel @Inject constructor(
   private val toolRegistry: ToolRegistry,
   private val preferencesRepository: UserPreferencesRepository,
   private val historyRepository: HistoryRepository,
+  private val libraryRepository: LibraryRepository,
+  private val viewerReadingStateDao: ViewerReadingStateDao,
+  private val pdfSearchIndexDao: PdfSearchIndexDao,
+  private val invoiceRepository: InvoiceRepository,
   val workspaceManager: PdfWorkspaceManager,
   val pdfRepository: PdfRepository,
   val workCoordinator: PdfWorkCoordinator,
@@ -69,6 +101,22 @@ class HomeViewModel @Inject constructor(
 
   private val allTools: List<ToolDefinition> = toolRegistry.getAllTools()
 
+  private val libraryBundleFlow = combine(
+    libraryRepository.libraryFilesFlow,
+    libraryRepository.pinnedFilesFlow,
+    viewerReadingStateDao.observeRecentReadingStates(),
+    pdfSearchIndexDao.observeIndexedFiles(),
+  ) { library, pinned, readingStates, indexed ->
+    LibraryBundle(library, pinned, readingStates, indexed.size)
+  }
+
+  private data class LibraryBundle(
+    val library: List<LibraryFileEntity>,
+    val pinned: List<PinnedFileEntity>,
+    val readingStates: List<ViewerReadingStateEntity>,
+    val indexedCount: Int,
+  )
+
   val uiState: StateFlow<HomeUiState> =
     combine(
       preferencesRepository.preferencesFlow,
@@ -77,6 +125,7 @@ class HomeViewModel @Inject constructor(
       historyRepository.historyFlow,
       historyRepository.recentFilesFlow,
       storageSnapshotFlow,
+      libraryBundleFlow,
     ) { values ->
       val prefs = values[0] as UserPreferences
       val query = values[1] as String
@@ -87,6 +136,7 @@ class HomeViewModel @Inject constructor(
       val recents = values[4] as List<RecentFileEntity>
       @Suppress("UNCHECKED_CAST")
       val storage = values[5] as Pair<Long, Long>
+      val bundle = values[6] as LibraryBundle
 
       val sections = buildSections(prefs)
       val filtered =
@@ -105,6 +155,10 @@ class HomeViewModel @Inject constructor(
         totalToolCount = allTools.size,
         historyItems = history,
         recentFiles = recents,
+        libraryFiles = bundle.library,
+        pinnedFiles = bundle.pinned,
+        readingStates = bundle.readingStates,
+        indexedFileCount = bundle.indexedCount,
         tempCacheBytes = storage.first,
         outputsBytes = storage.second,
       )
@@ -184,6 +238,10 @@ class HomeViewModel @Inject constructor(
     viewModelScope.launch { preferencesRepository.setUseSystemFont(enabled) }
   }
 
+  fun onSetShowDockBar(enabled: Boolean) {
+    viewModelScope.launch { preferencesRepository.setShowDockBar(enabled) }
+  }
+
   fun onCompleteOnboarding() {
     viewModelScope.launch { preferencesRepository.setOnboardingCompleted(true) }
   }
@@ -204,8 +262,62 @@ class HomeViewModel @Inject constructor(
     viewModelScope.launch { preferencesRepository.setAnalyticsOptIn(enabled) }
   }
 
+  fun onSetCrashReportsOptIn(enabled: Boolean) {
+    viewModelScope.launch { preferencesRepository.setCrashReportsOptIn(enabled) }
+  }
+
+  fun onSetAppLockEnabled(enabled: Boolean) {
+    viewModelScope.launch { preferencesRepository.setAppLockEnabled(enabled) }
+  }
+
+  fun onSetInvoiceAppLockEnabled(enabled: Boolean) {
+    viewModelScope.launch { preferencesRepository.setInvoiceAppLockEnabled(enabled) }
+  }
+
+  fun onSetAppLockTimeoutSeconds(seconds: Int) {
+    viewModelScope.launch { preferencesRepository.setAppLockTimeoutSeconds(seconds) }
+  }
+
+  fun onSetDefaultOutputFolder(uriString: String, label: String) {
+    viewModelScope.launch { preferencesRepository.setDefaultOutputFolder(uriString, label) }
+  }
+
+  fun onSetDefaultPageSize(size: String) {
+    viewModelScope.launch { preferencesRepository.setDefaultPageSize(size) }
+  }
+
+  fun onSetDefaultImageQuality(quality: Int) {
+    viewModelScope.launch { preferencesRepository.setDefaultImageQuality(quality) }
+  }
+
+  fun onSetKeepOriginalDates(enabled: Boolean) {
+    viewModelScope.launch { preferencesRepository.setKeepOriginalDates(enabled) }
+  }
+
+  fun onSetMaxParallelJobs(maxJobs: Int) {
+    viewModelScope.launch { preferencesRepository.setMaxParallelJobs(maxJobs) }
+  }
+
+  fun onSetBatterySaverMode(enabled: Boolean) {
+    viewModelScope.launch { preferencesRepository.setBatterySaverMode(enabled) }
+  }
+
+  fun onSetDefaultOcrLanguage(lang: String) {
+    viewModelScope.launch { preferencesRepository.setDefaultOcrLanguage(lang) }
+  }
+
+  fun onSetDefaultOcrEngine(engine: String) {
+    viewModelScope.launch { preferencesRepository.setDefaultOcrEngine(engine) }
+  }
+
+  fun onSetNotificationsEnabled(enabled: Boolean) {
+    viewModelScope.launch { preferencesRepository.setNotificationsEnabled(enabled) }
+  }
+
   fun refreshStorageStats() {
-    storageSnapshotFlow.value = workspaceManager.calculateStorageBytes()
+    viewModelScope.launch(Dispatchers.IO) {
+      storageSnapshotFlow.value = workspaceManager.calculateStorageBytes()
+    }
   }
 
   fun onClearTempCache(onCleared: (Long) -> Unit = {}) {
@@ -216,8 +328,36 @@ class HomeViewModel @Inject constructor(
     }
   }
 
-  fun onDeleteHistoryItem(id: Long) {
-    viewModelScope.launch { historyRepository.deleteHistoryItem(id) }
+  fun onDeleteHistoryItem(id: Long, deleteFile: Boolean = false) {
+    viewModelScope.launch(Dispatchers.IO) {
+      if (deleteFile) {
+        uiState.value.historyItems.firstOrNull { it.id == id }?.let {
+          runCatching { File(it.outputFilePath).delete() }
+        }
+      }
+      historyRepository.deleteHistoryItem(id)
+      storageSnapshotFlow.value = workspaceManager.calculateStorageBytes()
+    }
+  }
+
+  fun onRenameHistoryItem(item: HistoryEntity, newNameRaw: String, onDone: (Boolean) -> Unit = {}) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val cleanName = newNameRaw.trim().ifBlank { item.outputFileName }
+      val currentFile = File(item.outputFilePath)
+      val ok = if (currentFile.exists()) {
+        val target = File(currentFile.parentFile, cleanName)
+        if (currentFile.renameTo(target)) {
+          historyRepository.renameOutput(item.id, target.name, target.absolutePath)
+          true
+        } else {
+          false
+        }
+      } else {
+        historyRepository.renameOutput(item.id, cleanName, item.outputFilePath)
+        true
+      }
+      withContext(Dispatchers.Main) { onDone(ok) }
+    }
   }
 
   fun onRestoreHistoryItem(item: HistoryEntity) {
@@ -231,7 +371,173 @@ class HomeViewModel @Inject constructor(
   }
 
   fun onClearRecentFiles() {
-    viewModelScope.launch { historyRepository.clearRecentFiles() }
+    viewModelScope.launch {
+      historyRepository.clearRecentFiles()
+      viewerReadingStateDao.clearAll()
+    }
+  }
+
+  fun onDeleteLibraryItem(item: LibraryFileEntity, deleteFile: Boolean = true) {
+    viewModelScope.launch(Dispatchers.IO) {
+      if (deleteFile) {
+        runCatching { File(item.filePath).delete() }
+      }
+      libraryRepository.deleteLibraryFile(item.id)
+      storageSnapshotFlow.value = workspaceManager.calculateStorageBytes()
+    }
+  }
+
+  fun onRenameLibraryItem(item: LibraryFileEntity, newNameRaw: String, onDone: (Boolean) -> Unit = {}) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val cleanName = newNameRaw.trim().ifBlank { item.displayName }
+      val currentFile = File(item.filePath)
+      val ok = if (currentFile.exists()) {
+        val target = File(currentFile.parentFile, cleanName)
+        if (currentFile.renameTo(target)) {
+          libraryRepository.renameLibraryFile(item.id, target.name, target.absolutePath)
+          true
+        } else {
+          false
+        }
+      } else {
+        libraryRepository.renameLibraryFile(item.id, cleanName, item.filePath)
+        true
+      }
+      withContext(Dispatchers.Main) { onDone(ok) }
+    }
+  }
+
+  fun onTogglePinFile(entry: PinnedFileEntity) {
+    viewModelScope.launch {
+      libraryRepository.togglePin(entry)
+    }
+  }
+
+  fun onClearSearchIndex(onDone: () -> Unit = {}) {
+    viewModelScope.launch(Dispatchers.IO) {
+      pdfSearchIndexDao.clearAllPages()
+      pdfSearchIndexDao.clearAllFiles()
+      withContext(Dispatchers.Main) { onDone() }
+    }
+  }
+
+  suspend fun computeCleanupPreview(olderThanDays: Int): CleanupPreview = withContext(Dispatchers.IO) {
+    val cutoff = System.currentTimeMillis() - olderThanDays * 24L * 60L * 60L * 1000L
+    val oldHistory = historyRepository.getHistoryOlderThan(cutoff)
+    val oldBytes = oldHistory.sumOf {
+      val f = File(it.outputFilePath)
+      if (f.exists()) f.length() else it.fileSizeBytes
+    }
+    val (tempBytes, _) = workspaceManager.calculateStorageBytes()
+    CleanupPreview(
+      tempCacheBytes = tempBytes,
+      oldResultCount = oldHistory.size,
+      oldResultBytes = oldBytes,
+      indexedFileCount = uiState.value.indexedFileCount,
+    )
+  }
+
+  fun performCleanup(
+    deleteTemp: Boolean,
+    deleteOldResults: Boolean,
+    olderThanDays: Int,
+    clearSearchIndex: Boolean,
+    onDone: (Long) -> Unit,
+  ) {
+    viewModelScope.launch(Dispatchers.IO) {
+      var freed = 0L
+      if (deleteTemp) {
+        freed += workspaceManager.clearTempFiles()
+      }
+      if (deleteOldResults) {
+        val cutoff = System.currentTimeMillis() - olderThanDays * 24L * 60L * 60L * 1000L
+        val oldItems = historyRepository.getHistoryOlderThan(cutoff)
+        oldItems.forEach { item ->
+          val file = File(item.outputFilePath)
+          if (file.exists()) {
+            freed += file.length()
+            file.delete()
+          }
+        }
+        historyRepository.deleteHistoryOlderThan(cutoff)
+      }
+      if (clearSearchIndex) {
+        pdfSearchIndexDao.clearAllPages()
+        pdfSearchIndexDao.clearAllFiles()
+      }
+      storageSnapshotFlow.value = workspaceManager.calculateStorageBytes()
+      withContext(Dispatchers.Main) { onDone(freed) }
+    }
+  }
+
+  fun testServerConnection(baseUrl: String, onResult: (Boolean, String) -> Unit) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val cleaned = baseUrl.trim().trimEnd('/')
+      if (cleaned.isBlank()) {
+        withContext(Dispatchers.Main) { onResult(false, "Enter a server URL first.") }
+        return@launch
+      }
+      val outcome = runCatching {
+        val url = URL("$cleaned/health")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+          requestMethod = "GET"
+          connectTimeout = 5000
+          readTimeout = 5000
+        }
+        try {
+          val code = conn.responseCode
+          if (code in 200..299) {
+            true to "Connected (HTTP $code). Server ready for PUB, PS, OFD, and high-fidelity Office conversions."
+          } else {
+            false to "Server responded with HTTP $code at /health."
+          }
+        } finally {
+          conn.disconnect()
+        }
+      }.getOrElse { err ->
+        false to "Connection failed: ${err.message ?: err.javaClass.simpleName}"
+      }
+      withContext(Dispatchers.Main) { onResult(outcome.first, outcome.second) }
+    }
+  }
+
+  suspend fun exportFullBackupJson(): String = withContext(Dispatchers.IO) {
+    val invoiceBackup = runCatching { invoiceRepository.exportBackupJson() }.getOrNull()
+    preferencesRepository.exportSettingsBackupJson(invoicesBackupJson = invoiceBackup)
+  }
+
+  suspend fun importFullBackupJson(rawJson: String): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+      val bundle = preferencesRepository.importSettingsBackupJson(rawJson)
+      val invoiceSummary = bundle.invoicesBackupJson?.let { invJson ->
+        runCatching { invoiceRepository.importBackupJson(invJson, replaceExisting = false) }.getOrNull()
+      }
+      if (invoiceSummary != null) {
+        "Restored settings, favorites, and invoice data (${invoiceSummary.invoicesImported} invoices, ${invoiceSummary.clientsImported} clients)."
+      } else {
+        "Restored settings and favorites."
+      }
+    }
+  }
+
+  fun buildSanitizedDiagnostics(): String {
+    val prefs = uiState.value.preferences
+    val latestCrash = GlobalCrashHandler.readLatestCrashSummary(appContext)
+    return buildString {
+      appendLine("PDF Tools Diagnostics (no document names or personal data)")
+      appendLine("Android SDK: ${Build.VERSION.SDK_INT} (${Build.VERSION.RELEASE})")
+      appendLine("Device ABI: ${Build.SUPPORTED_ABIS.joinToString()}")
+      appendLine("Theme: ${prefs.themeMode} | Language: ${prefs.language.tag}")
+      appendLine("OCR Engine: ${prefs.defaultOcrEngine} | Lang: ${prefs.defaultOcrLanguage}")
+      appendLine("Server configured: ${prefs.serverBaseUrl.isNotBlank()}")
+      appendLine("Registered tools: ${uiState.value.totalToolCount}")
+      appendLine("History items: ${uiState.value.historyItems.size} | Library items: ${uiState.value.libraryFiles.size}")
+      if (!latestCrash.isNullOrBlank()) {
+        appendLine()
+        appendLine("--- Latest sanitized crash log ---")
+        appendLine(latestCrash)
+      }
+    }
   }
 
   fun getToolById(toolId: String): ToolDefinition? = toolRegistry.getToolById(toolId)

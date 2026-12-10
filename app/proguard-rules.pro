@@ -112,3 +112,23 @@
 -dontwarn org.opencv.**
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.zxing.**
+
+# Phase 8: PrintService, Quick Settings Tile, Glance Widget, Biometric, Tesseract4Android
+-keep class com.example.printer.PdfToolsPrintService { *; }
+-keep class com.example.shortcuts.ScanToPdfTileService { *; }
+-keep class com.example.widget.PdfToolsWidgetReceiver { *; }
+-keep class com.example.widget.PdfToolsQuickWidget { *; }
+-keep class com.googlecode.tesseract.android.** { *; }
+-keep class com.googlecode.leptonica.android.** { *; }
+-dontwarn com.googlecode.tesseract.**
+-dontwarn com.googlecode.leptonica.**
+-dontwarn androidx.glance.**
+-dontwarn androidx.biometric.**
+
+# Strip verbose/debug/info logs in release builds so sensitive document details are never logged
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
+

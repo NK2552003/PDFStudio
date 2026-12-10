@@ -1387,6 +1387,8 @@ class ToolRegistry @Inject constructor() {
       primaryCategory = ToolCategory.EXTRAS,
       icon = ToolIcon.PRINTER_SERVICE,
       inputTypes = listOf(ToolInputType.NONE),
+      engine = ConverterEngine.ON_DEVICE,
+      implemented = true,
       searchAliases = listOf("print service", "virtual printer", "save as pdf"),
     ),
     ToolDefinition(
@@ -1403,6 +1405,8 @@ class ToolRegistry @Inject constructor() {
       primaryCategory = ToolCategory.EXTRAS,
       icon = ToolIcon.FILE_MANAGER,
       inputTypes = listOf(ToolInputType.NONE),
+      engine = ConverterEngine.ON_DEVICE,
+      implemented = true,
       searchAliases = listOf("recent", "history", "storage", "clean up"),
     ),
   )
@@ -1479,5 +1483,135 @@ class ToolRegistry @Inject constructor() {
       defaults.forEach { combined.putIfAbsent(it.id, it) }
     }
     return combined.values.toList()
+  }
+
+  /**
+   * Filters registered tools that can accept one or more incoming shared files
+   * (MIME types / extensions), sorting Frequently Used & favorites to the top.
+   */
+  fun getToolsForSharedFiles(
+    mimeTypes: List<String>,
+    fileNames: List<String> = emptyList(),
+    favorites: Set<String> = emptySet(),
+    usageCounts: Map<String, Int> = emptyMap(),
+  ): List<ToolDefinition> {
+    val detectedTypes = detectInputTypes(mimeTypes, fileNames)
+    val isMulti = maxOf(mimeTypes.size, fileNames.size) > 1
+    val frequentIds = buildFrequentlyUsedTools(favorites, usageCounts).map { it.id }
+    val frequentRank = frequentIds.withIndex().associate { it.value to it.index }
+
+    val matching = tools.filter { tool ->
+      if (!tool.implemented) return@filter false
+      if (tool.inputTypes.contains(ToolInputType.NONE)) return@filter false
+      if (ToolInputType.ANY_FILE in tool.inputTypes) return@filter true
+      tool.inputTypes.any { accepted ->
+        accepted in detectedTypes ||
+          (accepted == ToolInputType.IMAGE_ANY && detectedTypes.any { it.isImageType() })
+      }
+    }
+
+    return matching.sortedWith(
+      compareBy<ToolDefinition>(
+        { if (isMulti && !it.allowMultiFile) 1 else 0 },
+        { if (it.id in favorites) 0 else 1 },
+        { frequentRank[it.id] ?: Int.MAX_VALUE },
+        { -(usageCounts[it.id] ?: 0) },
+      )
+    )
+  }
+
+  private fun ToolInputType.isImageType(): Boolean = when (this) {
+    ToolInputType.IMAGE_ANY,
+    ToolInputType.IMAGE_JPG,
+    ToolInputType.IMAGE_PNG,
+    ToolInputType.IMAGE_WEBP,
+    ToolInputType.IMAGE_HEIC,
+    ToolInputType.IMAGE_SVG,
+    ToolInputType.IMAGE_TIFF -> true
+    else -> false
+  }
+
+  private fun detectInputTypes(
+    mimeTypes: List<String>,
+    fileNames: List<String>,
+  ): Set<ToolInputType> {
+    val result = linkedSetOf<ToolInputType>()
+    val normalizedMimes = mimeTypes.map { it.lowercase().trim() }
+    val extensions = fileNames.mapNotNull { name ->
+      name.substringAfterLast('.', "").lowercase().takeIf { it.isNotBlank() }
+    }
+
+    normalizedMimes.forEach { mime ->
+      when {
+        mime == "application/pdf" -> result += ToolInputType.PDF
+        mime == "image/jpeg" || mime == "image/jpg" -> {
+          result += ToolInputType.IMAGE_JPG
+          result += ToolInputType.IMAGE_ANY
+        }
+        mime == "image/png" -> {
+          result += ToolInputType.IMAGE_PNG
+          result += ToolInputType.IMAGE_ANY
+        }
+        mime == "image/webp" -> {
+          result += ToolInputType.IMAGE_WEBP
+          result += ToolInputType.IMAGE_ANY
+        }
+        mime == "image/heic" || mime == "image/heif" -> {
+          result += ToolInputType.IMAGE_HEIC
+          result += ToolInputType.IMAGE_ANY
+        }
+        mime == "image/svg+xml" -> {
+          result += ToolInputType.IMAGE_SVG
+          result += ToolInputType.IMAGE_ANY
+        }
+        mime == "image/tiff" -> {
+          result += ToolInputType.IMAGE_TIFF
+          result += ToolInputType.IMAGE_ANY
+        }
+        mime.startsWith("image/") -> result += ToolInputType.IMAGE_ANY
+        mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+          mime == "application/msword" -> result += ToolInputType.OFFICE_WORD
+        mime == "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
+          mime == "application/vnd.ms-powerpoint" -> result += ToolInputType.OFFICE_POWERPOINT
+        mime == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+          mime == "application/vnd.ms-excel" -> result += ToolInputType.OFFICE_EXCEL
+        mime.startsWith("application/vnd.oasis.opendocument.") -> result += ToolInputType.OFFICE_OPENDOC
+        mime == "text/markdown" || mime == "text/x-markdown" ||
+          mime == "application/rtf" || mime == "text/rtf" ||
+          mime == "text/html" || mime == "text/plain" -> result += ToolInputType.TEXT_MARKUP
+        mime == "application/xml" || mime == "text/xml" -> result += ToolInputType.XML
+        mime == "application/epub+zip" -> result += ToolInputType.EBOOK
+        mime == "message/rfc822" -> result += ToolInputType.EMAIL
+        mime == "application/postscript" ||
+          mime == "application/x-mspublisher" ||
+          mime == "application/zip" -> result += ToolInputType.ANY_FILE
+      }
+    }
+
+    extensions.forEach { ext ->
+      when (ext) {
+        "pdf" -> result += ToolInputType.PDF
+        "jpg", "jpeg" -> { result += ToolInputType.IMAGE_JPG; result += ToolInputType.IMAGE_ANY }
+        "png" -> { result += ToolInputType.IMAGE_PNG; result += ToolInputType.IMAGE_ANY }
+        "webp" -> { result += ToolInputType.IMAGE_WEBP; result += ToolInputType.IMAGE_ANY }
+        "heic", "heif" -> { result += ToolInputType.IMAGE_HEIC; result += ToolInputType.IMAGE_ANY }
+        "svg" -> { result += ToolInputType.IMAGE_SVG; result += ToolInputType.IMAGE_ANY }
+        "tif", "tiff" -> { result += ToolInputType.IMAGE_TIFF; result += ToolInputType.IMAGE_ANY }
+        "docx", "doc" -> result += ToolInputType.OFFICE_WORD
+        "pptx", "ppt" -> result += ToolInputType.OFFICE_POWERPOINT
+        "xlsx", "xls" -> result += ToolInputType.OFFICE_EXCEL
+        "odt", "ods", "odp", "odg" -> result += ToolInputType.OFFICE_OPENDOC
+        "md", "markdown", "rtf", "html", "htm", "txt", "csv", "log" -> result += ToolInputType.TEXT_MARKUP
+        "xml" -> { result += ToolInputType.XML; result += ToolInputType.TEXT_MARKUP }
+        "epub" -> result += ToolInputType.EBOOK
+        "eml" -> result += ToolInputType.EMAIL
+        "ps", "pub", "udf", "ofd", "zip" -> result += ToolInputType.ANY_FILE
+      }
+    }
+
+    if (result.isEmpty()) {
+      result += ToolInputType.ANY_FILE
+    }
+    return result
   }
 }

@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.room.Room
 import com.pdftools.core.data.local.HistoryDao
 import com.pdftools.core.data.local.JobProfileDao
+import com.pdftools.core.data.local.LibraryFileDao
 import com.pdftools.core.data.local.PdfSearchIndexDao
 import com.pdftools.core.data.local.PdfToolsDatabase
+import com.pdftools.core.data.local.PinnedFileDao
 import com.pdftools.core.data.local.RecentFileDao
 import com.pdftools.core.data.local.TrustedCertDao
 import com.pdftools.core.data.local.UserBookmarkDao
@@ -30,7 +32,10 @@ object DataModule {
       context,
       PdfToolsDatabase::class.java,
       "pdf_tools.db",
-    ).fallbackToDestructiveMigration(dropAllTables = true).build()
+    )
+      .addMigrations(PdfToolsDatabase.MIGRATION_3_4)
+      .fallbackToDestructiveMigration(dropAllTables = true)
+      .build()
   }
 
   @Provides
@@ -59,4 +64,10 @@ object DataModule {
 
   @Provides
   fun provideTrustedCertDao(db: PdfToolsDatabase): TrustedCertDao = db.trustedCertDao()
+
+  @Provides
+  fun provideLibraryFileDao(db: PdfToolsDatabase): LibraryFileDao = db.libraryFileDao()
+
+  @Provides
+  fun providePinnedFileDao(db: PdfToolsDatabase): PinnedFileDao = db.pinnedFileDao()
 }

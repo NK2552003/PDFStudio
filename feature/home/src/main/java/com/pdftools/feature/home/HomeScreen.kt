@@ -94,10 +94,16 @@ import com.pdftools.core.ui.motion.MotionSpec
 import com.pdftools.core.ui.motion.rememberTunedFlingBehavior
 import com.pdftools.core.ui.motion.staggeredEntrance
 import com.pdftools.core.ui.strings.ToolStrings
+import androidx.compose.foundation.layout.width
+import com.pdftools.core.ui.components.GlassCard
+import com.pdftools.core.ui.components.LocalOpenInPdfViewer
+import com.pdftools.core.ui.components.PdfViewerOpenRequest
 import com.pdftools.core.ui.theme.AppShapes
 import com.pdftools.core.ui.theme.AppSpacing
+import com.pdftools.core.ui.theme.GlassElevation
 import com.pdftools.core.ui.theme.LocalIsDarkTheme
 import com.pdftools.core.ui.theme.categoryAccentFor
+import java.io.File
 import kotlinx.coroutines.launch
 
 @Composable
@@ -120,6 +126,7 @@ fun HomeScreen(
   val isDark = LocalIsDarkTheme.current
   val reduceMotion = LocalReduceMotion.current
   val listFlingBehavior = rememberTunedFlingBehavior(lowFriction = false)
+  val openInViewer = LocalOpenInPdfViewer.current
 
   var seeAllCategory by remember { mutableStateOf<ToolCategory?>(null) }
   var themeToggleCenter by remember { mutableStateOf<Offset?>(null) }
@@ -131,9 +138,11 @@ fun HomeScreen(
   val viewMode = uiState.preferences.viewMode
   val isCarouselMode = !uiState.isSearching && viewMode == ToolViewMode.LARGE_GRID
 
+  val hasContinueReading = uiState.readingStates.any { File(it.localPath).exists() }
+
   // Precompute grid item index for every category section header so chips jump cleanly
   val sectionHeaderIndices =
-    remember(uiState.sections, uiState.isSearching, isCarouselMode) {
+    remember(uiState.sections, uiState.isSearching, isCarouselMode, hasContinueReading) {
       if (uiState.isSearching) {
         emptyMap()
       } else {
@@ -142,6 +151,9 @@ fun HomeScreen(
         uiState.sections.forEach { section ->
           map[section.category] = runningIndex
           runningIndex += if (isCarouselMode) 2 else (1 + section.tools.size)
+          if (section.category == ToolCategory.EXTRAS && hasContinueReading) {
+            runningIndex += 1
+          }
         }
         map
       }
@@ -259,23 +271,25 @@ fun HomeScreen(
         }
       },
       bottomBar = {
-        DockBar(
-          items = dockItems,
-          activeId = "home",
-          onSelect = { id ->
-            when (id) {
-              "home" -> coroutineScope.launch { gridState.animateScrollToItem(0) }
-              "history" -> onOpenHistory()
-              "reader" -> {
-                uiState.sections
-                  .flatMap { it.tools }
-                  .firstOrNull { it.id == ToolIds.PDF_READER }
-                  ?.let(onOpenTool)
+        if (uiState.preferences.showDockBar) {
+          DockBar(
+            items = dockItems,
+            activeId = "home",
+            onSelect = { id ->
+              when (id) {
+                "home" -> coroutineScope.launch { gridState.animateScrollToItem(0) }
+                "history" -> onOpenHistory()
+                "reader" -> {
+                  uiState.sections
+                    .flatMap { it.tools }
+                    .firstOrNull { it.id == ToolIds.PDF_READER }
+                    ?.let(onOpenTool)
+                }
+                "settings" -> onOpenSettings()
               }
-              "settings" -> onOpenSettings()
-            }
-          },
-        )
+            },
+          )
+        }
       },
     ) { innerPadding, horizontalPadding ->
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -549,6 +563,82 @@ fun HomeScreen(
                         .animateItem()
                         .staggeredEntrance(idx),
                   )
+                }
+              }
+
+              // "Continue reading" horizontal row under Extras section
+              if (section.category == ToolCategory.EXTRAS && hasContinueReading) {
+                item(
+                  key = "extras_continue_reading",
+                  span = { GridItemSpan(maxLineSpan) },
+                ) {
+                  val readableStates = remember(uiState.readingStates) {
+                    uiState.readingStates.filter { File(it.localPath).exists() }.take(8)
+                  }
+                  Column(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(top = AppSpacing.sm)
+                      .testTag("extras_continue_reading_section"),
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                  ) {
+                    Text(
+                      text = stringResource(R.string.continue_reading),
+                      style = MaterialTheme.typography.titleSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.padding(horizontal = fullSpanHorizontal),
+                    )
+                    LazyRow(
+                      contentPadding = PaddingValues(horizontal = horizontalPadding),
+                      horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                    ) {
+                      items(readableStates, key = { it.fileKey }) { state ->
+                        GlassCard(
+                          elevation = GlassElevation.FLAT,
+                          onClick = {
+                            val file = File(state.localPath)
+                            if (file.exists()) {
+                              openInViewer?.invoke(
+                                PdfViewerOpenRequest(
+                                  file = file,
+                                  displayName = state.displayName,
+                                  initialPage = state.lastPage,
+                                  sourceUri = state.uriString,
+                                )
+                              )
+                            }
+                          },
+                          modifier = Modifier.width(AppSpacing.continueCardWidth),
+                        ) {
+                          Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                          ) {
+                            SquircleToolGlyph(
+                              icon = Icons.AutoMirrored.Rounded.MenuBook,
+                              accent = categoryAccentFor(ToolCategory.EXTRAS, isDark),
+                              boxSize = AppSpacing.glyphSm,
+                              iconSize = AppSpacing.iconMd,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                              Text(
+                                text = state.displayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                              )
+                              Text(
+                                text = "Page ${state.lastPage + 1} of ${state.pageCount.coerceAtLeast(1)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                              )
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }

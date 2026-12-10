@@ -36,3 +36,8 @@ HSPLcom/pdftools/feature/viewer/FullPdfViewerScreenKt;->**(**)**
 HSPLcom/pdftools/feature/viewer/PdfViewerViewModel;->**(**)**
 HSPLcom/pdftools/feature/viewcheck/ViewCheckToolHostKt;->**(**)**
 HSPLcom/pdftools/core/data/registry/ToolRegistry;->**(**)**
+HSPLcom/pdftools/feature/home/ShareTargetSheetKt;->**(**)**
+HSPLcom/pdftools/feature/extras/PdfPrinterScreenKt;->**(**)**
+HSPLcom/example/printer/PdfToolsPrintService;->**(**)**
+HSPLcom/example/security/AppLockManagerKt;->**(**)**
+
