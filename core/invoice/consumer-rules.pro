@@ -1,0 +1,3 @@
+-keep class com.pdftools.core.invoice.model.** { *; }
+-keep class com.pdftools.core.invoice.data.** { *; }
+-keep class com.pdftools.core.invoice.validate.** { *; }

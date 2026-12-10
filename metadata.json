@@ -1,0 +1,6 @@
+{
+  "name": "PDF Tools",
+  "description": "Privacy-first all-in-one Android PDF utility suite replicating the full PDF24 All Tools experience with on-device processing and optional self-hosted backend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

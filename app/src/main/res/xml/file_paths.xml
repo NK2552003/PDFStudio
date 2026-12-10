@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="pdf_temp" path="pdf_temp/" />
+    <files-path name="pdf_outputs" path="outputs/" />
+    <files-path name="pdf_shared" path="shared/" />
+</paths>
