@@ -34,3 +34,13 @@ Set the following environment variables for signed release AAB builds (never com
 - `KEYSTORE_PATH` — path to your upload keystore (`.jks`)
 - `STORE_PASSWORD` — keystore password
 - `KEY_PASSWORD` — key password (alias `upload`)
+
+## Publishing a GitHub Release
+Run the **Release** workflow manually from the default branch and provide a new semantic version and release notes. The workflow verifies the Android build, tests, and lint, increments `versionCode`, updates `versionName` and `CHANGELOG.md`, creates a `v<version>` tag, and publishes the signed APK as a GitHub Release asset.
+
+Configure these repository Actions secrets before publishing:
+- `ANDROID_KEYSTORE_BASE64` — base64-encoded upload keystore (`.jks`)
+- `STORE_PASSWORD` — keystore password
+- `KEY_PASSWORD` — key password for alias `upload`
+
+The workflow commits the release version and changelog directly to the default branch, so the workflow token must be allowed to push there.

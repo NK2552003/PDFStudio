@@ -13,8 +13,8 @@ SERVER_ROOT = Path(__file__).resolve().parents[1]
 if str(SERVER_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVER_ROOT))
 
-from app.config import ServerSettings
-from app.security import (
+from app.config import ServerSettings  # noqa: E402
+from app.security import (  # noqa: E402
     OLE2_MAGIC,
     SecurityError,
     SlidingWindowRateLimiter,

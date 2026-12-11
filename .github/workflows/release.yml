@@ -1,0 +1,146 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "New semantic version without the v prefix (for example 1.1.0)"
+        required: true
+        type: string
+      release_notes:
+        description: "Release notes to prepend to CHANGELOG.md and publish"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build, lint, and test
+        run: >-
+          ./gradlew --no-daemon
+          lint
+          :app:assembleDebug
+          :core:pdf:testDebugUnitTest
+          :core:convert:testDebugUnitTest
+          :core:invoice:testDebugUnitTest
+          :core:ocr:testDebugUnitTest
+          :app:testDebugUnitTest
+
+  publish:
+    needs: verify
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Update app version and changelog
+        id: release
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          version = os.environ["RELEASE_VERSION"]
+          notes = os.environ["RELEASE_NOTES"].strip()
+          if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version):
+              raise SystemExit("Version must be semantic (for example 1.1.0), without a v prefix.")
+          if not notes:
+              raise SystemExit("Release notes cannot be empty.")
+
+          tag = f"v{version}"
+          existing_tag = subprocess.run(
+              ["git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}"],
+              check=True,
+              capture_output=True,
+              text=True,
+          ).stdout
+          if existing_tag:
+              raise SystemExit(f"Tag {tag} already exists.")
+
+          gradle_file = Path("app/build.gradle.kts")
+          gradle_text = gradle_file.read_text()
+          code_match = re.search(r"(?m)^    versionCode = (\d+)$", gradle_text)
+          name_match = re.search(r'(?m)^    versionName = "([^"]+)"$', gradle_text)
+          if not code_match or not name_match:
+              raise SystemExit("Could not locate app versionCode/versionName in app/build.gradle.kts.")
+          current_version = tuple(map(int, name_match.group(1).split(".")))
+          requested_version = tuple(map(int, version.split(".")))
+          if requested_version <= current_version:
+              raise SystemExit(f"Version {version} must be greater than {name_match.group(1)}.")
+          gradle_text = gradle_text[:code_match.start(1)] + str(int(code_match.group(1)) + 1) + gradle_text[code_match.end(1):]
+          gradle_text = gradle_text[:name_match.start(1)] + version + gradle_text[name_match.end(1):]
+          gradle_file.write_text(gradle_text)
+
+          changelog = Path("CHANGELOG.md")
+          content = changelog.read_text()
+          if not content.startswith("# Changelog\n"):
+              raise SystemExit("CHANGELOG.md must start with '# Changelog'.")
+          date = datetime.now(timezone.utc).date().isoformat()
+          entry = f"\n## {version} ({date})\n\n{notes}\n"
+          changelog.write_text(content.replace("# Changelog\n", "# Changelog\n" + entry, 1))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"version={version}\n")
+              output.write(f"tag={tag}\n")
+          PY
+      - name: Configure release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "ANDROID_KEYSTORE_BASE64 is required."; exit 1; }
+          test -n "$STORE_PASSWORD" || { echo "STORE_PASSWORD is required."; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "KEY_PASSWORD is required."; exit 1; }
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-key.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/upload-key.jks" >> "$GITHUB_ENV"
+      - name: Build signed release APK
+        run: ./gradlew --no-daemon :app:assembleRelease
+      - name: Stage APK
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/PDFStudio-v${RELEASE_VERSION}.apk"
+          echo "APK_PATH=$RUNNER_TEMP/PDFStudio-v${RELEASE_VERSION}.apk" >> "$GITHUB_ENV"
+      - name: Commit version, tag, and publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/build.gradle.kts CHANGELOG.md
+          git commit -m "chore(release): ${RELEASE_TAG}"
+          git tag -a "$RELEASE_TAG" -m "Release ${RELEASE_TAG}"
+          git push origin "HEAD:${GITHUB_REF_NAME}" "refs/tags/${RELEASE_TAG}"
+          gh release create "$RELEASE_TAG" "$APK_PATH" \
+            --title "PDFStudio ${RELEASE_VERSION}" \
+            --notes "$RELEASE_NOTES"
