@@ -440,4 +440,30 @@
     <string name="onboarding_back">पीछे</string>
     <string name="onboarding_skip">छोड़ें</string>
     <string name="onboarding_get_started">शुरू करें</string>
+
+    <string name="settings_server_token_label">API बियरर टोकन (कीस्टोर में एन्क्रिप्टेड)</string>
+    <string name="settings_server_token_hint">अपना सर्वर API टोकन पेस्ट करें</string>
+    <string name="settings_server_token_saved_hint">टोकन सुरक्षित सहेजा गया है (बनाए रखने के लिए खाली छोड़ें)</string>
+    <string name="settings_server_token_clear">टोकन हटाएं</string>
+    <string name="settings_server_pin_label">TLS प्रमाणपत्र SHA-256 पिन (वैकल्पिक)</string>
+    <string name="settings_server_pin_hint">sha256/Base64Pin…</string>
+    <string name="settings_server_ask_before_sending">सर्वर पर फ़ाइलें भेजने से पहले पूछें</string>
+    <string name="settings_server_ask_before_sending_desc">अपलोड से पहले सर्वर होस्ट के नाम के साथ पुष्टि दिखाएं</string>
+    <string name="settings_server_wifi_over_20mb">20 MB से बड़ी फ़ाइलों के लिए वाई-फ़ाई की प्रतीक्षा करें</string>
+    <string name="settings_server_wifi_over_20mb_desc">बड़े सर्वर अपलोड के लिए वाई-फ़ाई से जुड़ने की प्रतीक्षा करें</string>
+    <string name="settings_server_privacy_statement">सर्वर गोपनीयता विवरण</string>
+    <string name="settings_server_restore_hidden_tools">छिपे हुए सर्वर टूल पुनर्स्थापित करें (%1$d)</string>
+    <string name="settings_server_https_required">सार्वजनिक सर्वर URL के लिए HTTPS आवश्यक है। HTTP केवल लोकल नेटवर्क (localhost, 10.x, 192.168.x) पर अनुमति है।</string>
+    <string name="server_consent_title">क्या फ़ाइल अपने कन्वर्ज़न सर्वर पर भेजें?</string>
+    <string name="server_consent_body">यह फ़ाइल कन्वर्ज़न के लिए आपके डिवाइस से %1$s पर अपलोड की जाएगी। आधिकारिक सर्वर डाउनलोड के तुरंत बाद फ़ाइल हटा देता है (सर्वर ऑपरेटर की सेटिंग के अनुसार)।</string>
+    <string name="server_consent_dont_ask_again">%1$s के लिए दोबारा न पूछें</string>
+    <string name="server_consent_send">भेजें और कन्वर्ट करें</string>
+    <string name="server_setup_title">कन्वर्ज़न सर्वर कॉन्फ़िगर नहीं है</string>
+    <string name="server_setup_body">यह फ़ॉर्मैट (%1$s) वैकल्पिक सेल्फ़-होस्टेड कन्वर्ज़न सर्वर का उपयोग करता है। PDF Tools के बाकी सभी टूल 100%% ऑफ़लाइन काम करते रहते हैं।</string>
+    <string name="server_setup_open_settings">सर्वर सेटिंग्स खोलें</string>
+    <string name="server_setup_guide">सेल्फ़-होस्टिंग गाइड देखें</string>
+    <string name="server_setup_hide_tool">इस टूल को होम से छिपाएं</string>
+    <string name="server_high_quality_toggle">उच्च गुणवत्ता (सर्वर)</string>
+    <string name="server_high_quality_desc">बेहतर लेआउट के लिए अपने सर्वर (%1$s) का उपयोग करें</string>
+    <string name="server_retry_button">सर्वर के साथ पुनः प्रयास करें</string>
 </resources>

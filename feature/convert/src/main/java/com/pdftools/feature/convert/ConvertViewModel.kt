@@ -19,10 +19,13 @@ import com.pdftools.core.convert.TargetImageFormat
 import com.pdftools.core.convert.TextLayoutMode
 import com.pdftools.core.convert.TiffCompressionMode
 import com.pdftools.core.convert.WordLayoutMode
+import com.pdftools.core.convert.ServerConversionClient
 import com.pdftools.core.convert.table.PdfTableDetector
 import com.pdftools.core.convert.table.RichDetectedTable
 import com.pdftools.core.data.model.ConverterEngine
+import com.pdftools.core.data.preferences.UserPreferencesRepository
 import com.pdftools.core.data.registry.ToolIds
+import com.pdftools.core.data.security.ServerCredentialsStore
 import com.pdftools.core.ocr.TesseractLanguageManager
 import com.pdftools.core.ocr.TesseractLanguagePack
 import com.pdftools.core.pdf.OutputWriter
@@ -44,6 +47,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,6 +98,12 @@ data class ConvertUiState(
   val backgroundRgb: Int = 0xFFFFFF,
   val svgScaleFactor: Float = 2f,
   val lastRunUsedServerFallback: Boolean = false,
+  // Phase 9 — Optional conversion server controls & consent state
+  val useHighQualityServer: Boolean = false,
+  val pendingServerConsentHost: String? = null,
+  val pendingConsentToolTitle: String = "",
+  val pendingConsentServerUrl: String = "",
+  val pendingConsentForceServer: Boolean = false,
   // Phase 5 — Convert from PDF shared options
   val pdfPassword: String = "",
   val passwordDialogFileName: String? = null,
@@ -159,6 +169,8 @@ class ConvertViewModel @Inject constructor(
   private val workCoordinator: PdfWorkCoordinator,
   private val orchestrator: BatchConversionOrchestrator,
   private val tesseractLanguageManager: TesseractLanguageManager,
+  private val preferencesRepository: UserPreferencesRepository,
+  private val serverCredentialsStore: ServerCredentialsStore,
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(ConvertUiState())
@@ -443,9 +455,106 @@ class ConvertViewModel @Inject constructor(
       return
     }
 
+    val willUseServer =
+      forceServerFallback ||
+        st.useHighQualityServer ||
+        st.engine == ConverterEngine.SERVER ||
+        st.items.any { it.requiresServer }
+
+    viewModelScope.launch {
+      val prefs = preferencesRepository.preferencesFlow.first()
+      val effectiveUrl = serverBaseUrl.ifBlank { prefs.serverBaseUrl }.trim()
+
+      if (willUseServer) {
+        val validation = ServerConversionClient.validateServerUrl(effectiveUrl)
+        if (validation.isFailure) {
+          _uiState.update {
+            it.copy(statusError = validation.exceptionOrNull()?.message ?: "Configure a valid HTTPS server URL in Settings.")
+          }
+          return@launch
+        }
+        val host = validation.getOrThrow().host
+        if (prefs.serverAskBeforeSending && host !in prefs.serverConsentedHosts) {
+          _uiState.update {
+            it.copy(
+              pendingServerConsentHost = host,
+              pendingConsentToolTitle = toolTitle,
+              pendingConsentServerUrl = effectiveUrl,
+              pendingConsentForceServer = forceServerFallback,
+            )
+          }
+          return@launch
+        }
+      }
+
+      launchConversionWork(
+        toolTitle = toolTitle,
+        serverBaseUrl = effectiveUrl,
+        forceServerFallback = forceServerFallback || st.useHighQualityServer,
+        willUseServer = willUseServer,
+        certPinSha256 = prefs.serverCertPinSha256,
+        waitForWifiOver20Mb = prefs.serverWaitForWifiOver20Mb,
+      )
+    }
+  }
+
+  fun confirmServerConsent(dontAskAgainForHost: Boolean) {
+    val st = _uiState.value
+    val host = st.pendingServerConsentHost ?: return
+    val toolTitle = st.pendingConsentToolTitle
+    val serverUrl = st.pendingConsentServerUrl
+    val forceFallback = st.pendingConsentForceServer
+
+    _uiState.update { it.copy(pendingServerConsentHost = null) }
+
+    viewModelScope.launch {
+      if (dontAskAgainForHost) {
+        preferencesRepository.addConsentedServerHost(host)
+      }
+      val prefs = preferencesRepository.preferencesFlow.first()
+      launchConversionWork(
+        toolTitle = toolTitle,
+        serverBaseUrl = serverUrl,
+        forceServerFallback = forceFallback || st.useHighQualityServer,
+        willUseServer = true,
+        certPinSha256 = prefs.serverCertPinSha256,
+        waitForWifiOver20Mb = prefs.serverWaitForWifiOver20Mb,
+      )
+    }
+  }
+
+  fun dismissServerConsent() {
+    _uiState.update { it.copy(pendingServerConsentHost = null) }
+  }
+
+  fun hideCurrentToolFromHome(onHidden: () -> Unit) {
+    val id = _uiState.value.toolId
+    if (id.isBlank()) return
+    viewModelScope.launch {
+      preferencesRepository.setToolDisabled(id, disabled = true)
+      onHidden()
+    }
+  }
+
+  private suspend fun launchConversionWork(
+    toolTitle: String,
+    serverBaseUrl: String,
+    forceServerFallback: Boolean,
+    willUseServer: Boolean,
+    certPinSha256: String,
+    waitForWifiOver20Mb: Boolean,
+  ) {
+    val st = _uiState.value
+    val apiToken =
+      if (willUseServer) withContext(Dispatchers.IO) { serverCredentialsStore.readApiToken() }
+      else ""
+
     val options =
       ConvertOptions.fromPageSetupConfig(st.pageSetup).copy(
         serverBaseUrl = serverBaseUrl,
+        serverApiToken = apiToken,
+        serverCertPinSha256 = certPinSha256,
+        waitForWifiOver20Mb = waitForWifiOver20Mb,
         showGridLines = st.showGridLines,
         repeatHeaderRow = st.repeatHeaderRow,
         fitToWidth = st.fitToWidth,
@@ -501,12 +610,17 @@ class ConvertViewModel @Inject constructor(
     observeJob?.cancel()
     activeJobId?.let { workCoordinator.clearJobResult(it) }
     val inputs = st.items.map { it.batchFile }
+    val maxSingleInputBytes = inputs.maxOfOrNull { it.file.length() } ?: 0L
+    val needWifi =
+      willUseServer && waitForWifiOver20Mb && maxSingleInputBytes > ServerConversionClient.WIFI_THRESHOLD_BYTES
 
     val (workId, jobId) =
       workCoordinator.enqueue(
         PdfWorkTask(
           toolId = st.toolId,
           toolTitle = toolTitle,
+          requiresNetwork = willUseServer,
+          requiresUnmeteredNetwork = needWifi,
           block = { onProgress, isCancelled ->
             orchestrator.executeBatch(
               toolId = st.toolId,
@@ -526,8 +640,11 @@ class ConvertViewModel @Inject constructor(
     _uiState.update {
       it.copy(
         currentStep = 2,
-        workState = PdfWorkState.Running(0.05f, "Preparing conversion…"),
-        lastRunUsedServerFallback = forceServerFallback,
+        workState = PdfWorkState.Running(
+          0.05f,
+          if (needWifi) "Waiting for Wi-Fi (file > 20 MB)…" else "Preparing conversion…",
+        ),
+        lastRunUsedServerFallback = willUseServer,
       )
     }
 

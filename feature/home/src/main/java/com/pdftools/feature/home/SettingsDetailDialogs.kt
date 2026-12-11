@@ -24,6 +24,7 @@ import com.pdftools.core.ui.theme.AppSpacing
 internal enum class SettingsInfoModal {
   LICENSES,
   PRIVACY,
+  SERVER_PRIVACY,
   TERMS,
   FAQ,
   DIAGNOSTICS,
@@ -59,6 +60,7 @@ internal fun SettingsInfoDialog(
   val titleRes = when (modal) {
     SettingsInfoModal.LICENSES -> R.string.settings_open_source_licenses
     SettingsInfoModal.PRIVACY -> R.string.settings_privacy_policy
+    SettingsInfoModal.SERVER_PRIVACY -> R.string.settings_server_privacy_statement
     SettingsInfoModal.TERMS -> R.string.settings_terms
     SettingsInfoModal.FAQ -> R.string.settings_faq
     SettingsInfoModal.DIAGNOSTICS -> R.string.settings_report_problem
@@ -97,6 +99,18 @@ internal fun SettingsInfoDialog(
                 "2. Optional Self-Hosted Server\nOnly if you explicitly enter a server URL in Settings > Conversion server will PUB, PS, OFD, or high-fidelity Office files be uploaded to your own server.\n\n" +
                 "3. Storage & Backups\nApp cloud backup (allowBackup) is disabled so sensitive PDFs, invoices, and certificates never leave your device automatically. Temporary scratch files live in private no-backup storage and are deleted automatically.\n\n" +
                 "4. Diagnostics\nLocal crash logs are OFF by default and scrub file paths and content URIs before saving.",
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+
+          SettingsInfoModal.SERVER_PRIVACY -> {
+            Text(
+              text = "Optional Self-Hosted Conversion Server\n\n" +
+                "• Default behavior: PDF Tools works offline without a server. Nothing leaves your phone unless you configure a server URL and confirm an upload.\n\n" +
+                "• What leaves your device: Only the file you choose to convert (and its target format), sent over HTTPS to the server URL you entered, authenticated with your encrypted API token.\n\n" +
+                "• Retention & deletion: The official PDF Tools server container writes each job to an isolated temporary directory, wipes the uploaded input as soon as conversion finishes, and deletes the converted output immediately after download (or when the 10-minute TTL expires).\n\n" +
+                "• Logs: The official server logs only job ID, operation name, file-size bucket, duration, and status code. It never logs filenames, document content, or user identities.\n\n" +
+                "• Operator note: Because you choose the server URL, actual retention and security depend on whoever operates that server. If you host it for others and enable it by default in a public app store build, disclose file uploads in Google Play Data safety.",
               style = MaterialTheme.typography.bodySmall,
             )
           }

@@ -1,0 +1,74 @@
+services:
+  converter:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: pdftools-conversion-server:1.0.0
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: 8080
+      TEMP_ROOT: /tmp/pdftools-jobs
+    # Strict container sandboxing: non-root, read-only rootfs, dropped capabilities, tmpfs scratch
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp/pdftools-jobs:rw,noexec,nosuid,size=1024m,uid=10001,gid=10001
+      - /tmp:rw,noexec,nosuid,size=256m
+    volumes:
+      # Optional read-only operator font directory (place custom .ttf/.otf files in ./custom-fonts)
+      - ./custom-fonts:/usr/local/share/fonts/custom:ro
+    networks:
+      # Internal-only bridge: converter workers have NO outbound internet access
+      - converter-internal
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 3584M
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    depends_on:
+      converter:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SERVER_DOMAIN: ${SERVER_DOMAIN:?Set SERVER_DOMAIN in .env (e.g. convert.example.com)}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - public-edge
+      - converter-internal
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  public-edge:
+    driver: bridge
+  converter-internal:
+    driver: bridge
+    internal: true
+
+volumes:
+  caddy_data:
+  caddy_config:

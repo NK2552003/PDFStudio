@@ -53,6 +53,7 @@ fun ConvertToPdfOptionsUi(
   serverBaseUrl: String,
   accent: CategoryAccent,
   onOpenSettings: () -> Unit,
+  onHideToolFromHome: () -> Unit = {},
   viewModel: ConvertViewModel,
 ) {
   val requiresServer =
@@ -116,34 +117,24 @@ fun ConvertToPdfOptionsUi(
       }
     }
 
-    // Server-required callout when unconfigured
+    // Server-required setup card when unconfigured
     if (requiresServer && !serverConfigured) {
-      GlassCard(
-        elevation = GlassElevation.RAISED,
-        borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
-        contentPadding = PaddingValues(AppSpacing.lg),
-        modifier = Modifier.fillMaxWidth().testTag("server_required_card"),
-      ) {
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Icon(Icons.Rounded.CloudQueue, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-          Text("This format needs the optional conversion server", style = MaterialTheme.typography.titleMedium)
-        }
-        Text(
-          text = state.fidelityNote
-            ?: "Configure your self-hosted Docker conversion server URL in Settings to convert PUB, PS, or OFD files.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        TonalButton(
-          text = "Open Settings",
-          icon = Icons.Rounded.Settings,
-          onClick = onOpenSettings,
-          modifier = Modifier.fillMaxWidth().testTag("server_open_settings_button"),
-        )
-      }
+      ServerSetupRequiredCard(
+        formatLabel = toolTitle,
+        fidelityNote = state.fidelityNote,
+        onOpenSettings = onOpenSettings,
+        onHideToolFromHome = onHideToolFromHome,
+      )
+    }
+
+    // Opt-in "High quality (server)" toggle when server is configured for supported formats
+    if (!requiresServer && serverConfigured) {
+      HighQualityServerOptionCard(
+        toolId = toolId,
+        serverBaseUrl = serverBaseUrl,
+        checked = state.useHighQualityServer,
+        onCheckedChange = { v -> viewModel.updateState { it.copy(useHighQualityServer = v) } },
+      )
     }
 
     // Format-specific option cards

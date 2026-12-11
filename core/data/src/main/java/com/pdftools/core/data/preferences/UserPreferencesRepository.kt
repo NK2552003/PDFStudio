@@ -82,6 +82,11 @@ data class UserPreferences(
   val defaultOcrLanguage: String = "eng",
   val defaultOcrEngine: String = "ML_KIT",
   val notificationsEnabled: Boolean = true,
+  val serverAskBeforeSending: Boolean = true,
+  val serverConsentedHosts: Set<String> = emptySet(),
+  val serverCertPinSha256: String = "",
+  val serverWaitForWifiOver20Mb: Boolean = true,
+  val disabledToolIds: Set<String> = emptySet(),
 )
 
 @Singleton
@@ -120,6 +125,11 @@ class UserPreferencesRepository @Inject constructor(
     val DEFAULT_OCR_LANGUAGE = stringPreferencesKey("default_ocr_language")
     val DEFAULT_OCR_ENGINE = stringPreferencesKey("default_ocr_engine")
     val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+    val SERVER_ASK_BEFORE_SENDING = booleanPreferencesKey("server_ask_before_sending")
+    val SERVER_CONSENTED_HOSTS = stringSetPreferencesKey("server_consented_hosts")
+    val SERVER_CERT_PIN_SHA256 = stringPreferencesKey("server_cert_pin_sha256")
+    val SERVER_WAIT_FOR_WIFI_20MB = booleanPreferencesKey("server_wait_for_wifi_20mb")
+    val DISABLED_TOOL_IDS = stringSetPreferencesKey("disabled_tool_ids")
   }
 
   val preferencesFlow: Flow<UserPreferences> =
@@ -167,6 +177,11 @@ class UserPreferencesRepository @Inject constructor(
         defaultOcrLanguage = prefs[Keys.DEFAULT_OCR_LANGUAGE] ?: "eng",
         defaultOcrEngine = prefs[Keys.DEFAULT_OCR_ENGINE] ?: "ML_KIT",
         notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+        serverAskBeforeSending = prefs[Keys.SERVER_ASK_BEFORE_SENDING] ?: true,
+        serverConsentedHosts = prefs[Keys.SERVER_CONSENTED_HOSTS] ?: emptySet(),
+        serverCertPinSha256 = prefs[Keys.SERVER_CERT_PIN_SHA256] ?: "",
+        serverWaitForWifiOver20Mb = prefs[Keys.SERVER_WAIT_FOR_WIFI_20MB] ?: true,
+        disabledToolIds = prefs[Keys.DISABLED_TOOL_IDS] ?: emptySet(),
       )
     }
 
@@ -296,6 +311,40 @@ class UserPreferencesRepository @Inject constructor(
 
   suspend fun setNotificationsEnabled(enabled: Boolean) {
     context.userPreferencesDataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
+  }
+
+  suspend fun setServerAskBeforeSending(enabled: Boolean) {
+    context.userPreferencesDataStore.edit { it[Keys.SERVER_ASK_BEFORE_SENDING] = enabled }
+  }
+
+  suspend fun addConsentedServerHost(host: String) {
+    val norm = host.trim().lowercase()
+    if (norm.isBlank()) return
+    context.userPreferencesDataStore.edit { prefs ->
+      val current = prefs[Keys.SERVER_CONSENTED_HOSTS]?.toMutableSet() ?: mutableSetOf()
+      current.add(norm)
+      prefs[Keys.SERVER_CONSENTED_HOSTS] = current
+    }
+  }
+
+  suspend fun clearConsentedServerHosts() {
+    context.userPreferencesDataStore.edit { it[Keys.SERVER_CONSENTED_HOSTS] = emptySet() }
+  }
+
+  suspend fun setServerCertPinSha256(pin: String) {
+    context.userPreferencesDataStore.edit { it[Keys.SERVER_CERT_PIN_SHA256] = pin.trim() }
+  }
+
+  suspend fun setServerWaitForWifiOver20Mb(enabled: Boolean) {
+    context.userPreferencesDataStore.edit { it[Keys.SERVER_WAIT_FOR_WIFI_20MB] = enabled }
+  }
+
+  suspend fun setToolDisabled(toolId: String, disabled: Boolean) {
+    context.userPreferencesDataStore.edit { prefs ->
+      val current = prefs[Keys.DISABLED_TOOL_IDS]?.toMutableSet() ?: mutableSetOf()
+      if (disabled) current.add(toolId) else current.remove(toolId)
+      prefs[Keys.DISABLED_TOOL_IDS] = current
+    }
   }
 
   suspend fun exportSettingsBackupJson(invoicesBackupJson: String? = null): String {

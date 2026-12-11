@@ -440,4 +440,30 @@
     <string name="onboarding_back">Back</string>
     <string name="onboarding_skip">Skip</string>
     <string name="onboarding_get_started">Get started</string>
+
+    <string name="settings_server_token_label">API bearer token (encrypted in Keystore)</string>
+    <string name="settings_server_token_hint">Paste your server API token</string>
+    <string name="settings_server_token_saved_hint">Token saved securely (leave blank to keep, or enter new token)</string>
+    <string name="settings_server_token_clear">Clear token</string>
+    <string name="settings_server_pin_label">TLS certificate SHA-256 pin (optional)</string>
+    <string name="settings_server_pin_hint">sha256/Base64Pin…</string>
+    <string name="settings_server_ask_before_sending">Ask before sending files to the server</string>
+    <string name="settings_server_ask_before_sending_desc">Show a confirmation prompt naming the server host before uploading</string>
+    <string name="settings_server_wifi_over_20mb">Wait for Wi-Fi for files over 20 MB</string>
+    <string name="settings_server_wifi_over_20mb_desc">Defer large server uploads until connected to an unmetered Wi-Fi network</string>
+    <string name="settings_server_privacy_statement">Server privacy statement</string>
+    <string name="settings_server_restore_hidden_tools">Restore hidden server-only tools (%1$d)</string>
+    <string name="settings_server_https_required">Public server URLs must use HTTPS. Plain HTTP is allowed only for local network addresses (localhost, 10.x, 192.168.x).</string>
+    <string name="server_consent_title">Send file to your conversion server?</string>
+    <string name="server_consent_body">This file will leave your device and be uploaded to %1$s for conversion. The official server container deletes files immediately after download (or after TTL expiry), depending on your server operator’s configuration.</string>
+    <string name="server_consent_dont_ask_again">Don’t ask again for %1$s</string>
+    <string name="server_consent_send">Send &amp; convert</string>
+    <string name="server_setup_title">Conversion server not configured</string>
+    <string name="server_setup_body">This format (%1$s) requires the optional self-hosted conversion server (Docker + LibreOffice / Ghostscript / OFDRW). Every other tool in PDF Tools continues to work 100%% offline without it.</string>
+    <string name="server_setup_open_settings">Open server settings</string>
+    <string name="server_setup_guide">View self-hosting guide</string>
+    <string name="server_setup_hide_tool">Hide this tool from Home</string>
+    <string name="server_high_quality_toggle">High quality (server)</string>
+    <string name="server_high_quality_desc">Use your server (%1$s) for higher-fidelity layout instead of the on-device converter</string>
+    <string name="server_retry_button">Retry with server</string>
 </resources>

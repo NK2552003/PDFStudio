@@ -141,16 +141,29 @@ class BatchConversionOrchestrator {
       if (isServerOnly || options.forceServerFallback) {
         val targetExt = targetExtensionForTool(resolvedToolId, inputFile, options)
         val targetMime = targetMimeForExtension(targetExt)
+        val host = ServerConversionClient.validateServerUrl(options.serverBaseUrl).getOrNull()?.host
         val serverRes =
           serverClient.convertViaServer(
             serverBaseUrl = options.serverBaseUrl,
+            apiToken = options.serverApiToken,
             toolId = resolvedToolId,
             inputFile = inputFile,
-            outputExtension = targetExt,
+            displayName = displayName,
+            contentLength = inputFile.length(),
             outputFile = outputFile,
+            certPinSha256 = options.serverCertPinSha256,
+            waitForWifiOver20Mb = options.waitForWifiOver20Mb,
+            existingJobId = options.existingServerJobId,
             onProgress = onProgress,
+            isCancelled = isCancelled,
           )
-        return@withContext serverRes.map { SingleConversionOutput(it, targetMime) }
+        return@withContext serverRes.map { outFile ->
+          SingleConversionOutput(
+            outputFile = outFile,
+            mimeType = targetMime,
+            stats = ConversionSummaryStats(convertedOnServerHost = host),
+          )
+        }
       }
 
       val deps = customDeps ?: FromPdfExecutionDeps(ocrCoordinator = ocrCoordinator)

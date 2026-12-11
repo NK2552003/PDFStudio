@@ -22,21 +22,31 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Policy
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import com.pdftools.core.convert.ServerConversionClient
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,8 +110,12 @@ fun SettingsScreen(
   onSetDefaultOcrLanguage: (String) -> Unit,
   onSetDefaultOcrEngine: (String) -> Unit,
   onSetNotificationsEnabled: (Boolean) -> Unit,
-  onSaveServerBaseUrl: (String) -> Unit,
-  onTestServerConnection: (String, (Boolean, String) -> Unit) -> Unit,
+  onSaveServerConfig: (url: String, tokenDraft: String, certPinSha256: String, onResult: (Boolean, String) -> Unit) -> Unit,
+  onClearServerApiToken: () -> Unit,
+  onSetServerAskBeforeSending: (Boolean) -> Unit,
+  onSetServerWaitForWifiOver20Mb: (Boolean) -> Unit,
+  onRestoreHiddenTools: () -> Unit,
+  onTestServerConnection: (url: String, tokenDraft: String, certPinDraft: String, onResult: (Boolean, String) -> Unit) -> Unit,
   onClearTempCache: ((Long) -> Unit) -> Unit,
   onClearHistory: () -> Unit,
   onClearSearchIndex: (() -> Unit) -> Unit,
@@ -116,7 +130,11 @@ fun SettingsScreen(
   val prefs = uiState.preferences
 
   var serverUrlDraft by remember(prefs.serverBaseUrl) { mutableStateOf(prefs.serverBaseUrl) }
+  var serverTokenDraft by remember { mutableStateOf("") }
+  var showServerToken by remember { mutableStateOf(false) }
+  var serverPinDraft by remember(prefs.serverCertPinSha256) { mutableStateOf(prefs.serverCertPinSha256) }
   var serverStatusText by remember { mutableStateOf<String?>(null) }
+  var serverStatusOk by remember { mutableStateOf<Boolean?>(null) }
   var toastMessage by remember { mutableStateOf<String?>(null) }
   var themeSegmentCenter by remember { mutableStateOf<Offset?>(null) }
   var activeModal by remember { mutableStateOf<SettingsInfoModal?>(null) }
@@ -418,26 +436,130 @@ fun SettingsScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("settings_server_url_input"),
               )
-              if (serverUrlDraft.trim().startsWith("http://", ignoreCase = true)) {
+              val urlValidation = remember(serverUrlDraft) {
+                if (serverUrlDraft.isBlank()) null
+                else ServerConversionClient.validateServerUrl(serverUrlDraft)
+              }
+              if (urlValidation != null && urlValidation.isFailure) {
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
                 ) {
                   Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                   Text(
-                    text = stringResource(R.string.settings_server_http_warning),
+                    text = urlValidation.exceptionOrNull()?.message
+                      ?: stringResource(R.string.settings_server_https_required),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                  )
+                }
+              } else if (urlValidation?.getOrNull()?.warning != null) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                ) {
+                  Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                  Text(
+                    text = urlValidation.getOrNull()?.warning ?: stringResource(R.string.settings_server_http_warning),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                   )
                 }
               }
+
+              OutlinedTextField(
+                value = serverTokenDraft,
+                onValueChange = { serverTokenDraft = it },
+                label = { Text(stringResource(R.string.settings_server_token_label)) },
+                placeholder = {
+                  Text(
+                    stringResource(
+                      if (uiState.hasServerApiToken) R.string.settings_server_token_saved_hint
+                      else R.string.settings_server_token_hint,
+                    )
+                  )
+                },
+                leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+                trailingIcon = {
+                  IconButton(onClick = { showServerToken = !showServerToken }) {
+                    Icon(
+                      imageVector = if (showServerToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                      contentDescription = "Toggle token visibility",
+                    )
+                  }
+                },
+                visualTransformation = if (showServerToken) VisualTransformation.None else PasswordVisualTransformation(),
+                shape = AppShapes.input,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("settings_server_token_input"),
+              )
+
+              if (uiState.hasServerApiToken) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = "Encrypted API token stored in Android Keystore",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                  TextButton(
+                    onClick = {
+                      onClearServerApiToken()
+                      serverTokenDraft = ""
+                      toastMessage = "Saved API token cleared."
+                    },
+                    modifier = Modifier.testTag("settings_server_clear_token_button"),
+                  ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
+                    Spacer(Modifier.padding(horizontal = AppSpacing.xs))
+                    Text(stringResource(R.string.settings_server_token_clear))
+                  }
+                }
+              }
+
+              OutlinedTextField(
+                value = serverPinDraft,
+                onValueChange = { serverPinDraft = it },
+                label = { Text(stringResource(R.string.settings_server_pin_label)) },
+                placeholder = { Text(stringResource(R.string.settings_server_pin_hint)) },
+                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                shape = AppShapes.input,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("settings_server_pin_input"),
+              )
+
+              SwitchRow(
+                title = stringResource(R.string.settings_server_ask_before_sending),
+                subtitle = stringResource(R.string.settings_server_ask_before_sending_desc),
+                checked = prefs.serverAskBeforeSending,
+                onCheckedChange = onSetServerAskBeforeSending,
+                switchTestTag = "settings_server_ask_switch",
+              )
+
+              SwitchRow(
+                title = stringResource(R.string.settings_server_wifi_over_20mb),
+                subtitle = stringResource(R.string.settings_server_wifi_over_20mb_desc),
+                checked = prefs.serverWaitForWifiOver20Mb,
+                onCheckedChange = onSetServerWaitForWifiOver20Mb,
+                switchTestTag = "settings_server_wifi_switch",
+              )
+
               Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
                 PrimaryButton(
                   text = stringResource(R.string.settings_save_url),
                   icon = Icons.Rounded.Save,
                   onClick = {
-                    onSaveServerBaseUrl(serverUrlDraft)
-                    toastMessage = context.getString(R.string.settings_url_saved)
+                    onSaveServerConfig(serverUrlDraft, serverTokenDraft, serverPinDraft) { ok, msg ->
+                      if (ok) {
+                        serverTokenDraft = ""
+                      }
+                      serverStatusOk = ok
+                      serverStatusText = msg
+                      toastMessage = msg
+                    }
                   },
                   modifier = Modifier.weight(1f).testTag("settings_save_url_button"),
                 )
@@ -445,8 +567,10 @@ fun SettingsScreen(
                   text = stringResource(R.string.settings_server_test),
                   icon = Icons.Rounded.NetworkCheck,
                   onClick = {
-                    serverStatusText = "Testing..."
-                    onTestServerConnection(serverUrlDraft) { _, msg ->
+                    serverStatusOk = null
+                    serverStatusText = "Testing /v1/health and /v1/capabilities…"
+                    onTestServerConnection(serverUrlDraft, serverTokenDraft, serverPinDraft) { ok, msg ->
+                      serverStatusOk = ok
                       serverStatusText = msg
                     }
                   },
@@ -457,7 +581,38 @@ fun SettingsScreen(
                 Text(
                   text = status,
                   style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.primary,
+                  color = when (serverStatusOk) {
+                    false -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.primary
+                  },
+                  modifier = Modifier.testTag("settings_server_status_text"),
+                )
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                TextButton(
+                  onClick = { activeModal = SettingsInfoModal.SERVER_PRIVACY },
+                  modifier = Modifier.testTag("settings_server_privacy_button"),
+                ) {
+                  Icon(Icons.Rounded.Policy, contentDescription = null)
+                  Spacer(Modifier.padding(horizontal = AppSpacing.xs))
+                  Text(stringResource(R.string.settings_server_privacy_statement))
+                }
+              }
+
+              if (prefs.disabledToolIds.isNotEmpty()) {
+                TonalButton(
+                  text = stringResource(R.string.settings_server_restore_hidden_tools, prefs.disabledToolIds.size),
+                  icon = Icons.Rounded.Restore,
+                  onClick = {
+                    onRestoreHiddenTools()
+                    toastMessage = "Hidden server-only tools restored to Home."
+                  },
+                  modifier = Modifier.fillMaxWidth().testTag("settings_restore_hidden_tools_button"),
                 )
               }
             }

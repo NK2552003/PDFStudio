@@ -10,7 +10,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -50,6 +52,9 @@ data class PdfWorkTask(
   val toolId: String,
   val toolTitle: String,
   val tempFilesToCleanup: List<File> = emptyList(),
+  val requiresNetwork: Boolean = false,
+  val requiresUnmeteredNetwork: Boolean = false,
+  val onCancelCleanup: (() -> Unit)? = null,
   val block: suspend (
     onProgress: suspend (ToolExecutionProgress) -> Unit,
     isCancelled: () -> Boolean,
@@ -97,7 +102,7 @@ class PdfWorkCoordinator @Inject constructor(
   fun enqueue(task: PdfWorkTask): Pair<UUID, String> {
     val jobId = UUID.randomUUID().toString()
     tasks[jobId] = task
-    val request =
+    val builder =
       OneTimeWorkRequestBuilder<PdfToolWorker>()
         .setInputData(
           workDataOf(
@@ -108,7 +113,18 @@ class PdfWorkCoordinator @Inject constructor(
         )
         .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
         .addTag("pdf_tool_${task.toolId}")
-        .build()
+
+    if (task.requiresUnmeteredNetwork) {
+      builder.setConstraints(
+        Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+      )
+    } else if (task.requiresNetwork) {
+      builder.setConstraints(
+        Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+      )
+    }
+
+    val request = builder.build()
     WorkManager.getInstance(context).enqueue(request)
     return request.id to jobId
   }
@@ -230,6 +246,7 @@ class PdfToolWorker @AssistedInject constructor(
           }
         }
       } catch (ce: CancellationException) {
+        runCatching { task.onCancelCleanup?.invoke() }
         cancelNotification(notificationId)
         throw ce
       } catch (oom: OutOfMemoryError) {

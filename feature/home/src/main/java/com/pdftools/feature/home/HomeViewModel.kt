@@ -17,11 +17,13 @@ import com.pdftools.core.data.model.ThemeMode
 import com.pdftools.core.data.model.ToolCategory
 import com.pdftools.core.data.model.ToolDefinition
 import com.pdftools.core.data.model.ToolViewMode
+import com.pdftools.core.convert.ServerConversionClient
 import com.pdftools.core.data.preferences.UserPreferences
 import com.pdftools.core.data.preferences.UserPreferencesRepository
 import com.pdftools.core.data.registry.ToolRegistry
 import com.pdftools.core.data.repository.HistoryRepository
 import com.pdftools.core.data.repository.LibraryRepository
+import com.pdftools.core.data.security.ServerCredentialsStore
 import com.pdftools.core.invoice.data.InvoiceRepository
 import com.pdftools.core.pdf.GlobalCrashHandler
 import com.pdftools.core.pdf.PdfRepository
@@ -39,8 +41,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import javax.inject.Inject
 
 @Immutable
@@ -75,6 +75,7 @@ data class HomeUiState(
   val indexedFileCount: Int = 0,
   val tempCacheBytes: Long = 0L,
   val outputsBytes: Long = 0L,
+  val hasServerApiToken: Boolean = false,
 ) {
   val isSearching: Boolean
     get() = searchQuery.isNotBlank()
@@ -85,6 +86,8 @@ class HomeViewModel @Inject constructor(
   @ApplicationContext private val appContext: Context,
   private val toolRegistry: ToolRegistry,
   private val preferencesRepository: UserPreferencesRepository,
+  private val serverCredentialsStore: ServerCredentialsStore,
+  private val serverConversionClient: ServerConversionClient,
   private val historyRepository: HistoryRepository,
   private val libraryRepository: LibraryRepository,
   private val viewerReadingStateDao: ViewerReadingStateDao,
@@ -98,6 +101,7 @@ class HomeViewModel @Inject constructor(
   private val searchQueryFlow = MutableStateFlow("")
   private val activeCategoryFlow = MutableStateFlow(ToolCategory.FREQUENTLY_USED)
   private val storageSnapshotFlow = MutableStateFlow(workspaceManager.calculateStorageBytes())
+  private val hasServerTokenFlow = MutableStateFlow(serverCredentialsStore.hasApiToken())
 
   private val allTools: List<ToolDefinition> = toolRegistry.getAllTools()
 
@@ -126,6 +130,7 @@ class HomeViewModel @Inject constructor(
       historyRepository.recentFilesFlow,
       storageSnapshotFlow,
       libraryBundleFlow,
+      hasServerTokenFlow,
     ) { values ->
       val prefs = values[0] as UserPreferences
       val query = values[1] as String
@@ -137,13 +142,14 @@ class HomeViewModel @Inject constructor(
       @Suppress("UNCHECKED_CAST")
       val storage = values[5] as Pair<Long, Long>
       val bundle = values[6] as LibraryBundle
+      val hasToken = values[7] as Boolean
 
       val sections = buildSections(prefs)
       val filtered =
         if (query.isBlank()) {
           emptyList()
         } else {
-          filterTools(query.trim())
+          filterTools(query.trim(), prefs.disabledToolIds)
         }
 
       HomeUiState(
@@ -152,7 +158,7 @@ class HomeViewModel @Inject constructor(
         activeCategory = activeCategory,
         sections = sections,
         searchResults = filtered,
-        totalToolCount = allTools.size,
+        totalToolCount = allTools.count { it.id !in prefs.disabledToolIds },
         historyItems = history,
         recentFiles = recents,
         libraryFiles = bundle.library,
@@ -161,6 +167,7 @@ class HomeViewModel @Inject constructor(
         indexedFileCount = bundle.indexedCount,
         tempCacheBytes = storage.first,
         outputsBytes = storage.second,
+        hasServerApiToken = hasToken,
       )
     }.stateIn(
       scope = viewModelScope,
@@ -168,10 +175,12 @@ class HomeViewModel @Inject constructor(
       initialValue = HomeUiState(
         sections = buildSections(UserPreferences()),
         totalToolCount = allTools.size,
+        hasServerApiToken = serverCredentialsStore.hasApiToken(),
       ),
     )
 
   private fun buildSections(prefs: UserPreferences): List<ToolSection> {
+    val hidden = prefs.disabledToolIds
     return ToolCategory.entries.map { category ->
       val items =
         if (category == ToolCategory.FREQUENTLY_USED) {
@@ -181,14 +190,15 @@ class HomeViewModel @Inject constructor(
           )
         } else {
           toolRegistry.getToolsForCategory(category)
-        }
+        }.filter { it.id !in hidden }
       ToolSection(category = category, tools = items)
     }
   }
 
-  private fun filterTools(query: String): List<ToolDefinition> {
+  private fun filterTools(query: String, hiddenIds: Set<String>): List<ToolDefinition> {
     val needle = query.lowercase()
     return allTools.filter { tool ->
+      if (tool.id in hiddenIds) return@filter false
       val title = appContext.getString(ToolStrings.toolTitleRes(tool.id)).lowercase()
       val desc = appContext.getString(ToolStrings.toolDescriptionRes(tool.id)).lowercase()
       val categoryName =
@@ -250,8 +260,66 @@ class HomeViewModel @Inject constructor(
     viewModelScope.launch { preferencesRepository.recordToolUsage(toolId) }
   }
 
+  fun onSaveServerConfig(
+    url: String,
+    tokenDraft: String,
+    certPinSha256: String,
+    onResult: (Boolean, String) -> Unit = { _, _ -> },
+  ) {
+    val cleanedUrl = url.trim().trimEnd('/')
+    if (cleanedUrl.isNotEmpty()) {
+      val validation = ServerConversionClient.validateServerUrl(cleanedUrl)
+      if (validation.isFailure) {
+        onResult(false, validation.exceptionOrNull()?.message ?: "Invalid server URL.")
+        return
+      }
+    }
+    viewModelScope.launch {
+      preferencesRepository.setServerBaseUrl(cleanedUrl)
+      preferencesRepository.setServerCertPinSha256(certPinSha256)
+      if (tokenDraft.isNotBlank()) {
+        withContext(Dispatchers.IO) { serverCredentialsStore.saveApiToken(tokenDraft) }
+        hasServerTokenFlow.value = serverCredentialsStore.hasApiToken()
+      }
+      val warning = cleanedUrl.takeIf { it.isNotEmpty() }
+        ?.let { ServerConversionClient.validateServerUrl(it).getOrNull()?.warning }
+      onResult(
+        true,
+        warning ?: if (cleanedUrl.isEmpty()) "Conversion server cleared (100% on-device mode)." else "Server settings saved securely.",
+      )
+    }
+  }
+
   fun onSaveServerBaseUrl(url: String) {
-    viewModelScope.launch { preferencesRepository.setServerBaseUrl(url) }
+    onSaveServerConfig(url, tokenDraft = "", certPinSha256 = uiState.value.preferences.serverCertPinSha256)
+  }
+
+  fun onClearServerApiToken() {
+    viewModelScope.launch(Dispatchers.IO) {
+      serverCredentialsStore.clearApiToken()
+      hasServerTokenFlow.value = false
+    }
+  }
+
+  fun onSetServerAskBeforeSending(enabled: Boolean) {
+    viewModelScope.launch {
+      preferencesRepository.setServerAskBeforeSending(enabled)
+      if (enabled) {
+        preferencesRepository.clearConsentedServerHosts()
+      }
+    }
+  }
+
+  fun onSetServerWaitForWifiOver20Mb(enabled: Boolean) {
+    viewModelScope.launch { preferencesRepository.setServerWaitForWifiOver20Mb(enabled) }
+  }
+
+  fun onRestoreHiddenTools() {
+    viewModelScope.launch {
+      uiState.value.preferences.disabledToolIds.forEach { toolId ->
+        preferencesRepository.setToolDisabled(toolId, disabled = false)
+      }
+    }
   }
 
   fun onSetAutoDeleteTempFiles(enabled: Boolean) {
@@ -470,34 +538,31 @@ class HomeViewModel @Inject constructor(
     }
   }
 
-  fun testServerConnection(baseUrl: String, onResult: (Boolean, String) -> Unit) {
+  fun testServerConnection(
+    baseUrl: String,
+    tokenDraft: String = "",
+    certPinDraft: String = "",
+    onResult: (Boolean, String) -> Unit,
+  ) {
     viewModelScope.launch(Dispatchers.IO) {
-      val cleaned = baseUrl.trim().trimEnd('/')
-      if (cleaned.isBlank()) {
-        withContext(Dispatchers.Main) { onResult(false, "Enter a server URL first.") }
-        return@launch
-      }
-      val outcome = runCatching {
-        val url = URL("$cleaned/health")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-          requestMethod = "GET"
-          connectTimeout = 5000
-          readTimeout = 5000
-        }
-        try {
-          val code = conn.responseCode
-          if (code in 200..299) {
-            true to "Connected (HTTP $code). Server ready for PUB, PS, OFD, and high-fidelity Office conversions."
-          } else {
-            false to "Server responded with HTTP $code at /health."
-          }
-        } finally {
-          conn.disconnect()
-        }
-      }.getOrElse { err ->
-        false to "Connection failed: ${err.message ?: err.javaClass.simpleName}"
-      }
-      withContext(Dispatchers.Main) { onResult(outcome.first, outcome.second) }
+      val tokenToUse = tokenDraft.trim().ifBlank { serverCredentialsStore.readApiToken() }
+      val pinToUse = certPinDraft.trim().ifBlank { uiState.value.preferences.serverCertPinSha256 }
+      val outcome = serverConversionClient.testConnection(
+        serverBaseUrl = baseUrl,
+        apiToken = tokenToUse,
+        certPinSha256 = pinToUse,
+      )
+      val (ok, message) = outcome.fold(
+        onSuccess = { caps ->
+          val urlWarning = ServerConversionClient.validateServerUrl(baseUrl).getOrNull()?.warning
+          val suffix = if (urlWarning != null) "\n⚠ $urlWarning" else ""
+          true to "${caps.formatHumanSummary()}$suffix"
+        },
+        onFailure = { err ->
+          false to (err.message ?: "Connection failed.")
+        },
+      )
+      withContext(Dispatchers.Main) { onResult(ok, message) }
     }
   }
 

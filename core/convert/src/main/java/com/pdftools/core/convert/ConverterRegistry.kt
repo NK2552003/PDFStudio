@@ -71,18 +71,21 @@ import javax.inject.Singleton
  */
 @Singleton
 class ConverterRegistry private constructor(
-  orchestrator: BatchConversionOrchestrator,
-  workspaceManager: PdfWorkspaceManager?,
+  private val orchestrator: BatchConversionOrchestrator,
+  private val workspaceManager: PdfWorkspaceManager?,
+  private val serverClient: ServerConversionClient,
   @Suppress("UNUSED_PARAMETER") internalInit: Boolean,
 ) {
   @Inject
   constructor(
     orchestrator: BatchConversionOrchestrator,
     workspaceManager: PdfWorkspaceManager,
-  ) : this(orchestrator, workspaceManager, true)
+    serverClient: ServerConversionClient,
+  ) : this(orchestrator, workspaceManager, serverClient, true)
 
-  /** Convenience no-arg constructor for pure-JVM unit tests. */
-  constructor() : this(BatchConversionOrchestrator(), null, true)
+  /** Convenience constructors for pure-JVM unit tests. */
+  constructor() : this(BatchConversionOrchestrator(), null, ServerConversionClient(), true)
+  constructor(serverClient: ServerConversionClient) : this(BatchConversionOrchestrator(), null, serverClient, true)
 
   private val converters: List<Converter> = listOf(
     // Convert to PDF (31 — real Phase 4 implementations)
@@ -158,26 +161,62 @@ class ConverterRegistry private constructor(
   fun getConverter(toolId: String): Converter? = byId[toolId]
 
   /**
-   * Resolves a converter for execution taking Settings into account.
-   * Returns Failure(EngineUnavailable) if a SERVER-only converter is requested
-   * while no Conversion server URL has been configured.
+   * Resolves a converter for execution taking Settings and optional High-Quality/Retry server flags into account.
+   * Returns a [ServerConverter] (`engine = SERVER`) when:
+   * - the tool is SERVER-only (PUB, PS, OFD), OR
+   * - [preferHighQualityServer] is true (user picked "High quality (server)" or "Retry with server").
    */
   fun resolveForExecution(
     toolId: String,
     preferences: UserPreferences,
+    preferHighQualityServer: Boolean = false,
   ): Result<Converter> {
     val converter =
       byId[toolId]
         ?: return Result.failure(ConversionError.UnsupportedFormat(toolId))
 
-    if (converter.engine == ConverterEngine.SERVER && preferences.serverBaseUrl.isBlank()) {
-      return Result.failure(
-        ConversionError.EngineUnavailable(
-          engine = ConverterEngine.SERVER,
-          reason = "This format needs the optional conversion server. Configure your server URL in Settings.",
+    val needsServer = converter.engine == ConverterEngine.SERVER || preferHighQualityServer
+    if (needsServer) {
+      if (preferences.serverBaseUrl.isBlank()) {
+        return Result.failure(
+          ConversionError.EngineUnavailable(
+            engine = ConverterEngine.SERVER,
+            reason = "This format needs the optional conversion server. Configure your server URL in Settings.",
+          )
         )
-      )
+      }
+      val serverConverter =
+        ServerConverter(
+          id = converter.id,
+          inputTypes = converter.inputTypes,
+          output = converter.output,
+          fidelityNote = converter.fidelityNote,
+          client = serverClient,
+          workspaceManager = workspaceManager,
+        )
+      return Result.success(serverConverter)
     }
     return Result.success(converter)
+  }
+
+  /** Convenience helper returning the resolved Converter directly (using ServerConverter when server-only or opted in). */
+  fun resolveForExecution(
+    toolId: String,
+    preferHighQualityServer: Boolean = false,
+  ): Converter? {
+    val converter = byId[toolId] ?: return null
+    val needsServer = converter.engine == ConverterEngine.SERVER || preferHighQualityServer
+    return if (needsServer) {
+      ServerConverter(
+        id = converter.id,
+        inputTypes = converter.inputTypes,
+        output = converter.output,
+        fidelityNote = converter.fidelityNote,
+        client = serverClient,
+        workspaceManager = workspaceManager,
+      )
+    } else {
+      converter
+    }
   }
 }

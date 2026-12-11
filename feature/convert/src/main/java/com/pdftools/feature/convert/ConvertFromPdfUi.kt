@@ -174,6 +174,14 @@ fun ConvertFromPdfOptionsUi(
       }
     }
 
+    // 2b. Opt-in "High quality (server)" upgrade toggle when user configured a server
+    HighQualityServerOptionCard(
+      toolId = effectiveToolId,
+      serverBaseUrl = serverBaseUrl,
+      checked = state.useHighQualityServer,
+      onCheckedChange = { v -> viewModel.updateState { it.copy(useHighQualityServer = v) } },
+    )
+
     // 3. Page range & output filename (for non-PDF/A conversions)
     if (!isPdfA) {
       GlassCard(

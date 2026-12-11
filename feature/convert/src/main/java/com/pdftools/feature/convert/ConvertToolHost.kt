@@ -14,9 +14,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pdftools.core.data.model.ConverterEngine
 import com.pdftools.core.data.model.ToolCategory
 import com.pdftools.core.data.model.ToolDefinition
 import com.pdftools.core.data.registry.ToolIds
+import com.pdftools.core.ui.R
 import com.pdftools.core.ui.components.GlassCard
 import com.pdftools.core.ui.components.PasswordDialog
 import com.pdftools.core.ui.components.PdfToolExecutionScaffold
@@ -55,6 +57,14 @@ fun ConvertToolHost(
     )
   }
 
+  state.pendingServerConsentHost?.let { host ->
+    ServerConsentDialog(
+      serverHost = host,
+      onConfirm = viewModel::confirmServerConsent,
+      onDismiss = viewModel::dismissServerConsent,
+    )
+  }
+
   val firstIsPdf =
     state.items.firstOrNull()?.let {
       it.selected.displayName.endsWith(".pdf", true) || it.batchFile.mimeType.equals("application/pdf", true)
@@ -85,6 +95,14 @@ fun ConvertToolHost(
       onNavigateBack()
     },
     pickExtraContent = {
+      if (tool.engine == ConverterEngine.SERVER && serverBaseUrl.isBlank()) {
+        ServerSetupRequiredCard(
+          formatLabel = title,
+          fidelityNote = state.fidelityNote,
+          onOpenSettings = onOpenSettings,
+          onHideToolFromHome = { viewModel.hideCurrentToolFromHome(onNavigateBack) },
+        )
+      }
       state.statusError?.let { err ->
         GlassCard(elevation = GlassElevation.FLAT, contentPadding = PaddingValues(AppSpacing.md)) {
           Text(text = err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -94,14 +112,14 @@ fun ConvertToolHost(
     errorExtraContent = {
       if (serverBaseUrl.isNotBlank() && !state.lastRunUsedServerFallback) {
         TonalButton(
-          text = "Retry with conversion server",
+          text = stringResource(R.string.server_retry_button),
           icon = Icons.Rounded.CloudUpload,
           onClick = { viewModel.executeConversion(title, serverBaseUrl, forceServerFallback = true) },
           modifier = Modifier.testTag("retry_with_server_button"),
         )
       } else if (serverBaseUrl.isBlank()) {
         TonalButton(
-          text = "Configure conversion server in Settings",
+          text = stringResource(R.string.server_setup_open_settings),
           icon = Icons.Rounded.Settings,
           onClick = onOpenSettings,
           modifier = Modifier.testTag("error_open_settings_button"),
@@ -151,6 +169,7 @@ fun ConvertToolHost(
             serverBaseUrl = serverBaseUrl,
             accent = accent,
             onOpenSettings = onOpenSettings,
+            onHideToolFromHome = { viewModel.hideCurrentToolFromHome(onNavigateBack) },
             viewModel = viewModel,
           )
       }

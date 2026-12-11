@@ -62,6 +62,7 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.coroutines.android)
+  implementation(libs.kotlinx.serialization.json)
   implementation(libs.hilt.android)
   ksp(libs.hilt.compiler)
 
@@ -70,5 +71,6 @@ dependencies {
   testImplementation(libs.mockk)
   testImplementation(libs.turbine)
   testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation("com.squareup.okhttp3:mockwebserver:4.10.0")
   testImplementation("net.sf.kxml:kxml2:2.3.0")
 }

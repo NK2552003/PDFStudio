@@ -94,6 +94,7 @@ data class ConversionSummaryStats(
   val tablesFound: Int = 0,
   val imagesExported: Int = 0,
   val warnings: List<String> = emptyList(),
+  val convertedOnServerHost: String? = null,
 ) {
   fun merge(other: ConversionSummaryStats): ConversionSummaryStats =
     ConversionSummaryStats(
@@ -102,10 +103,12 @@ data class ConversionSummaryStats(
       tablesFound = tablesFound + other.tablesFound,
       imagesExported = imagesExported + other.imagesExported,
       warnings = (warnings + other.warnings).distinct(),
+      convertedOnServerHost = convertedOnServerHost ?: other.convertedOnServerHost,
     )
 
   fun formatSummaryLine(headline: String): String {
     val parts = mutableListOf<String>()
+    if (!convertedOnServerHost.isNullOrBlank()) parts.add("Converted on $convertedOnServerHost")
     if (pagesConverted > 0) parts.add("$pagesConverted page(s)")
     if (pagesOcrd > 0) parts.add("$pagesOcrd OCR'd")
     if (tablesFound > 0) parts.add("$tablesFound table(s)")
@@ -155,6 +158,11 @@ data class ConvertOptions(
   val preserveExif: Boolean = true,
   val mergeBatchIntoSinglePdf: Boolean = false,
   val forceServerFallback: Boolean = false,
+  // Phase 9 Conversion Server options
+  val serverApiToken: String = "",
+  val serverCertPinSha256: String = "",
+  val waitForWifiOver20Mb: Boolean = true,
+  val existingServerJobId: String? = null,
   // Phase 5 Convert-from-PDF options
   val password: String = "",
   val outputFileName: String = "",
@@ -264,6 +272,9 @@ sealed class ConversionError(message: String, cause: Throwable? = null) : Except
 
   class ConversionFailed(message: String, cause: Throwable? = null) :
     ConversionError(message, cause)
+
+  class Cancelled(message: String = "Cancelled") :
+    ConversionError(message)
 }
 
 interface Converter {

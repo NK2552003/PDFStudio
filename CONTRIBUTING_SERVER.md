@@ -1,28 +1,19 @@
 # Self-Hosted Conversion Server Guide
 
-Over 95% of PDF Tools features run **100% offline on your Android device**. Only a small set of specialized desktop formats require an optional self-hosted conversion server:
+Over 96% of PDF Tools features (122 of 126 tools) run **100% offline on your Android device**. An optional, self-hostable Docker conversion server is included in [`server/`](server/) for:
 
-- **PUB to PDF** (Microsoft Publisher — via LibreOffice)
-- **PS to PDF** (PostScript — via Ghostscript)
-- **OFD to PDF** (Open Fixed-layout Document — via `ofd2pdf` / server tool)
-- **Optional high-fidelity Office round-trips** (complex Word/PowerPoint/Excel layouts where desktop LibreOffice surpasses mobile Apache POI fidelity)
+- **SERVER-only formats:** Microsoft Publisher (`.pub`), PostScript (`.ps`/`.eps`), and OFD (`.ofd`).
+- **Opt-in "High quality (server)" / "Retry with server" upgrades:** desktop LibreOffice headless Office/ODF/RTF → PDF, PDF → DOCX/XLSX/PPTX, `qpdf` byte-range linearization & structural repair, and Ghostscript PDF/A conversion.
 
-## Expected Server Endpoints
-Configure your server base URL in **Settings > Conversion server** (HTTPS strongly recommended).
+## Full Documentation
+- **Setup, Docker Compose, VPS/Cloud Deployment, Fonts & Cost Guide:** [`server/README.md`](server/README.md)
+- **One-Page Security Threat Model:** [`server/THREAT_MODEL.md`](server/THREAT_MODEL.md)
+- **User-Facing Privacy Statement:** [`server/PRIVACY_STATEMENT.md`](server/PRIVACY_STATEMENT.md)
 
-1. **Health Check**:
-   - `GET /health` -> HTTP `200 OK` (JSON or plain text, e.g. `{"status":"ok","engines":["libreoffice","ghostscript"]}`)
-   - Used by the **Test connection** button in Settings.
-
-2. **Convert Endpoint**:
-   - `POST /convert` (`multipart/form-data`)
-   - Form fields:
-     - `file`: uploaded source document binary
-     - `sourceFormat`: lowercase extension (e.g., `pub`, `ps`, `ofd`, `docx`)
-     - `targetFormat`: lowercase target extension (e.g., `pdf`, `docx`, `xlsx`, `pptx`)
-   - Response: HTTP `200 OK` with the converted binary body and matching `Content-Type`.
-
-## Security Recommendations
-- Always terminate TLS (HTTPS) in front of your server (e.g., Caddy, Nginx, or Tailscale). Android's `network_security_config.xml` blocks cleartext HTTP by default.
-- Delete temporary uploaded files immediately after returning the HTTP response.
-- Restrict access to your private LAN/VPN or protect the endpoint behind a reverse-proxy authentication token.
+## Versioned `/v1` API Summary
+- `GET /v1/health` — liveness & version check.
+- `GET /v1/capabilities` — authenticated discovery of supported operations, limits, and engine licenses (used by **Test connection** in Android Settings).
+- `POST /v1/jobs` — streaming `multipart/form-data` upload (`operation`, `options` JSON, `file`) returning `202` with `job_id`.
+- `GET /v1/jobs/{id}` — job status (`queued`, `running`, `done`, `failed`, `cancelled`), progress, and error code.
+- `GET /v1/jobs/{id}/result` — streaming output download with HTTP `Range` support; deletes server temp files immediately upon completion.
+- `DELETE /v1/jobs/{id}` — cancels active converter process group and deletes temp files.
