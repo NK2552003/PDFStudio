@@ -41,6 +41,19 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Configure debug signing
+        run: |
+          keytool -genkeypair \
+            -keystore debug.keystore \
+            -storetype JKS \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -noprompt
       - name: Build, lint, and test
         run: >-
           ./gradlew --no-daemon
@@ -51,3 +64,10 @@ jobs:
           :core:invoice:testDebugUnitTest
           :core:ocr:testDebugUnitTest
           :app:testDebugUnitTest
+      - name: Attach debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDFStudio-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7

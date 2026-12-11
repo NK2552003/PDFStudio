@@ -29,6 +29,19 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Configure debug signing
+        run: |
+          keytool -genkeypair \
+            -keystore debug.keystore \
+            -storetype JKS \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -noprompt
       - name: Build, lint, and test
         run: >-
           ./gradlew --no-daemon
