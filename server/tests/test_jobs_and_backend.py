@@ -18,14 +18,14 @@ SERVER_ROOT = Path(__file__).resolve().parents[1]
 if str(SERVER_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVER_ROOT))
 
-from app.config import ServerSettings
-from app.converters import (
+from app.config import ServerSettings  # noqa: E402
+from app.converters import (  # noqa: E402
     ConversionExecutionError,
     ConverterBackend,
     SubprocessConverterBackend,
 )
-from app.jobs import JobManager
-from app.security import SecurityError
+from app.jobs import JobManager  # noqa: E402
+from app.security import SecurityError  # noqa: E402
 
 # Pure vector PostScript (font-independent so Ghostscript runs identically with or without Base-35 fonts)
 SAMPLE_POSTSCRIPT = b"""%!PS-Adobe-3.0

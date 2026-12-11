@@ -19,9 +19,9 @@ SERVER_ROOT = Path(__file__).resolve().parents[1]
 if str(SERVER_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVER_ROOT))
 
-from app.config import ServerSettings
-from app.converters import SubprocessConverterBackend
-from app.jobs import JobManager
+from app.config import ServerSettings  # noqa: E402
+from app.converters import SubprocessConverterBackend  # noqa: E402
+from app.jobs import JobManager  # noqa: E402
 
 # Pure vector 2-page PostScript fixture (runs cleanly on Ghostscript with or without Base-35 fonts)
 PS_FIXTURE = b"""%!PS-Adobe-3.0
