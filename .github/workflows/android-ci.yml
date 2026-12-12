@@ -41,6 +41,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            **/*.gradle*
+            **/gradle-wrapper.properties
+            gradle/*.versions.toml
       - name: Configure debug signing
         run: |
           keytool -genkeypair \
@@ -55,15 +60,34 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US" \
             -noprompt
       - name: Build, lint, and test
-        run: >-
-          ./gradlew --no-daemon
-          lint
-          :app:assembleDebug
-          :core:pdf:testDebugUnitTest
-          :core:convert:testDebugUnitTest
-          :core:invoice:testDebugUnitTest
-          :core:ocr:testDebugUnitTest
-          :app:testDebugUnitTest
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            log_file="$(mktemp)"
+            if ./gradlew --no-daemon \
+              lint \
+              :app:assembleDebug \
+              :core:pdf:testDebugUnitTest \
+              :core:convert:testDebugUnitTest \
+              :core:invoice:testDebugUnitTest \
+              :core:ocr:testDebugUnitTest \
+              :app:testDebugUnitTest 2>&1 | tee "$log_file"; then
+              rm -f "$log_file"
+              exit 0
+            else
+              gradle_status=${PIPESTATUS[0]}
+            fi
+
+            if ! grep -Eq 'status code 429|Too Many Requests' "$log_file" || [ "$attempt" -eq 3 ]; then
+              rm -f "$log_file"
+              exit "$gradle_status"
+            fi
+
+            delay=$((attempt * 20))
+            echo "Maven repository rate limited dependency resolution (HTTP 429); retrying in ${delay}s (attempt $((attempt + 1))/3)."
+            rm -f "$log_file"
+            sleep "$delay"
+          done
       - name: Attach debug APK
         uses: actions/upload-artifact@v4
         with:
