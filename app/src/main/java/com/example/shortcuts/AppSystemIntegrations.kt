@@ -1,5 +1,6 @@
 package com.example.shortcuts
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -27,6 +28,7 @@ class ScanToPdfTileService : TileService() {
     }
   }
 
+  @SuppressLint("StartActivityAndCollapseDeprecated")
   override fun onClick() {
     super.onClick()
     val intent = Intent(this, MainActivity::class.java).apply {
