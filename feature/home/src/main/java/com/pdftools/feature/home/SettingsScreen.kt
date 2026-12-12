@@ -214,7 +214,12 @@ fun SettingsScreen(
   val versionName = remember(context) {
     runCatching {
       val pi = context.packageManager.getPackageInfo(context.packageName, 0)
-      "${pi.versionName ?: "1.0"} (${pi.longVersionCode})"
+      val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        pi.longVersionCode
+      } else {
+        pi.versionCode.toLong()
+      }
+      "${pi.versionName ?: "1.0"} ($versionCode)"
     }.getOrDefault("1.0")
   }
 
